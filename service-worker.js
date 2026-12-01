@@ -11,7 +11,7 @@
 /* Configurazione push condivisa con la pagina. */
 importScripts("./js/push-config.js");
 
-const CACHE_VERSION = "banda-v10";
+const CACHE_VERSION = "banda-v11";
 const APP_SHELL = [
   "./",
   "./index.html",
