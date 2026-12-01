@@ -1,62 +1,49 @@
 rules_version = '2';
 
 /* =============================================================
- * Banda - Regole di sicurezza Firestore (Firebase)
+ * Banda - Regole di sicurezza Firestore (Firebase) - versione free
  * =============================================================
- * IMPORTANTE (leggi prima):
- *  - Queste regole assumono un'utenza AUTHENTICATED via
- *    Firebase Auth (request.auth != null). Il login attuale
- *    dell'app (Nome/Cognome/Email) e solo un riconoscimento
- *    d'identita: per usare queste regole in produzione sposta
- *    il login su Firebase Auth (o su una Cloud Function che
- *    emette un custom token legato a request.auth.uid).
- *  - La collection `users` e chiavata sull'id utente: l'utente
- *    autenticato scrive solo il proprio documento (con riserva
- *    di campi), l'amministratore gestisce l'anagrafica.
- *  - Gli admin sono individuati tramite il campo `role` del
- *    proprio documento in `users`.
- *
- * Collezioni:
- *   users, events, presences, exchange_requests,
- *   folders, scores, push_subscriptions
+ * IMPORTANTE:
+ *  - Niente Cloud Functions (zero costi). L'autenticazione usa
+ *    Firebase Auth con "email link" (magic link), client-side e
+ *    gratuita.
+ *  - L'identita del membro e la sua EMAIL (minuscola). Il documento
+ *    della collection `users` ha quindi come ID l'email del membro.
+ *  - request.auth.token.email e l'email verificata del token.
+ *  - Ruoli: admin / superAdmin (superAdmin eredita admin).
  * ============================================================= */
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    /* ---------- Helper comuni ---------- */
-
-    // True se l'utente e autenticato.
     function authenticated() {
       return request.auth != null;
     }
 
-    // True se l'utente corrente ha esattamente il ruolo indicato.
-    function roleIs(role) {
-      return authenticated() &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == role;
+    // Email verificata del membro autenticato (minuscola).
+    function email() {
+      return authenticated() ? request.auth.token.email.toLowerCase() : '';
     }
 
-    // True se l'utente corrente e un amministratore.
-    // Include anche il Super Admin: esso eredita tutte le funzioni
-    // degli admin e non e limitato dalle restrizioni future dedicate
-    // agli admin ordinari (la gerarchia: user < admin < superAdmin).
+    // Documento anagrafica del membro autenticato (chiave = email).
+    function myUser() {
+      return get(/databases/$(database)/documents/users/$(email()));
+    }
+
+    function roleIs(role) {
+      return authenticated() && myUser().data.role == role;
+    }
+
+    // Include il Super Admin: eredita tutte le funzioni degli admin.
     function isAdmin() {
       return roleIs('admin') || roleIs('superAdmin');
     }
 
-    // True se l'utente corrente e un Super Admin (livello massimo).
-    function isSuperAdmin() {
-      return roleIs('superAdmin');
-    }
-
-    // True se l'utente autenticato corrisponde al documento.
     function isOwn(uid) {
-      return authenticated() && request.auth.uid == uid;
+      return authenticated() && uid == email();
     }
 
-    // Un membro puo modificare solo i campi del proprio profilo
-    // e NON puo cambiare ruolo o email (riservati all'admin).
+    // Un membro puo modificare solo i campi del proprio profilo.
     function isSelfProfileUpdate() {
       let changed = request.resource.data.diff(resource.data).affectedKeys();
       let allowedKeys = [
@@ -66,46 +53,32 @@ service cloud.firestore {
       return changed.hasOnly(allowedKeys);
     }
 
-    /* ---------- users ---------- */
-    match /users/{uid} {
-      // Lettura: qualsiasi membro autenticato (il roster della banda e
-      // necessario per il riepilogo presenze); scrittura riservata.
+    /* ---------- users (chiave = email del membro) ---------- */
+    match /users/{userId} {
       allow read: if authenticated();
-
-      // Creazione: solo l'admin aggiunge i membri all'anagrafica.
       allow create: if isAdmin();
-
-      // Aggiornamento:
-      allow update: if isAdmin() ||
-        (isOwn(uid) && isSelfProfileUpdate());
-
-      // Eliminazione: solo l'admin.
+      allow update: if isAdmin() || (isOwn(userId) && isSelfProfileUpdate());
       allow delete: if isAdmin();
     }
 
     /* ---------- events ---------- */
     match /events/{eventId} {
       allow read: if authenticated();
-      // Pubblicare/aggiornare/eliminare eventi: solo l'admin.
       allow write: if isAdmin();
     }
 
     /* ---------- presences ---------- */
     match /presences/{presenceId} {
       allow read: if authenticated();
-      // Un membro registra la propria presenza; l'admin puo intervenire.
-      allow create, update: if isAdmin() ||
-        (isOwn(request.resource.data.memberId));
+      allow create, update: if isAdmin() || (isOwn(request.resource.data.memberId));
       allow delete: if isAdmin();
     }
 
     /* ---------- exchange_requests (divisa) ---------- */
     match /exchange_requests/{requestId} {
       allow read: if authenticated();
-      // Creazione: una richiesta puo appartenere solo a chi la crea.
-      allow create: if authenticated() &&
-        request.resource.data.ownerId == request.auth.uid;
-      allow update: if false; // le richieste non si modificano
+      allow create: if authenticated() && (request.resource.data.ownerId == email());
+      allow update: if false;
       allow delete: if isOwn(request.resource.data.ownerId) || isAdmin();
     }
 
@@ -122,15 +95,11 @@ service cloud.firestore {
     }
 
     /* ---------- push_subscriptions ---------- */
-    // Il device registra la propria sottoscrizione push.
     match /push_subscriptions/{subId} {
       allow read: if authenticated();
       allow create: if authenticated();
-      // Un membro elimina la propria sottoscrizione.
-      allow delete: if authenticated() &&
-        resource.data.userId == request.auth.uid;
+      allow delete: if authenticated() && (resource.data.userId == email());
       allow update: if false;
     }
-
   }
 }

@@ -124,27 +124,57 @@ window.App = (function () {
     PushManager.startPermissionWatch();
 
     window.setTimeout(function () {
-      var readyUser = Auth.hasProfile() && Auth.isLoggedIn();
+      startGate();
+    }, SPLASH_MIN_MS);
+  }
 
-      if (readyUser) {
-        /* Se le notifiche sono già attive (es. dopo installazione PWA),
-         * salta il gate e vai direttamente alla home. */
-        if (PushManager.getPermission() === "granted") {
-          Events.ensureLoaded().then(function () {
-            renderHomeStats();
-            setActiveView("home");
-          });
-        } else {
-          requireNotifications();
+  /* ----------------------------------------------------------
+   * Avvio (produzione): gestisce il ritorno dal magic link e la
+   * sessione Firebase Auth ripristinata, poi mostra la home o il login.
+   * -------------------------------------------------------- */
+  function startGate() {
+    /* Ritorno dal link inviato per email. */
+    if (API.isEmailLink()) {
+      API.completeLoginLink().then(function (user) {
+        if (!user) {
+          UI.setFieldError("login-email", "Email non presente nell'anagrafica.");
+          requireLogin();
+          return;
         }
+        finishLogin(user);
+      });
+      return;
+    }
+
+    API.getAuthUser().then(function (user) {
+      if (user) {
+        finishLogin(user);
       } else if (Auth.isDebug()) {
         /* Debug: vecchio accesso tramite codice d'invito. */
         requireAccess();
       } else {
-        /* Produzione: login con Nome, Cognome, Email salvati dagli admin. */
         requireLogin();
       }
-    }, SPLASH_MIN_MS);
+    });
+  }
+
+  function finishLogin(user) {
+    Auth.login(user);
+    state.loginUser = user;
+
+    if (Auth.hasCompletedOnboarding(user)) {
+      if (PushManager.getPermission() === "granted") {
+        Events.ensureLoaded().then(function () {
+          renderHomeStats();
+          setActiveView("home");
+        });
+      } else {
+        requireNotifications();
+      }
+    } else {
+      /* Primo accesso: completa strumenti e divisa. */
+      startOnboardingForUser(user);
+    }
   }
 
   /* Richiamato dai moduli quando eventi o presenze cambiano. */
@@ -438,73 +468,40 @@ window.App = (function () {
   }
 
   function clearLoginErrors() {
-    ["login-first", "login-last", "login-email"].forEach(function (id) {
-      UI.clearFieldError(id);
-    });
+    UI.clearFieldError("login-email");
   }
 
   function submitLogin(event) {
     if (event) event.preventDefault();
     clearLoginErrors();
+    if (el.loginHint) el.loginHint.hidden = true;
 
-    var firstName = (el.loginFirst && el.loginFirst.value ? el.loginFirst.value : "").trim();
-    var lastName = (el.loginLast && el.loginLast.value ? el.loginLast.value : "").trim();
     var email = (el.loginEmail && el.loginEmail.value ? el.loginEmail.value : "").trim();
-
-    var ok = true;
-    if (firstName.length < 2) {
-      UI.setFieldError("login-first", "Inserisci il nome.");
-      ok = false;
-    }
-    if (lastName.length < 2) {
-      UI.setFieldError("login-last", "Inserisci il cognome.");
-      ok = false;
-    }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
       UI.setFieldError("login-email", "Inserisci un'email valida.");
-      ok = false;
+      return;
     }
-    if (!ok) return;
 
     UI.setButtonLoading(el.loginForm ? UI.byId("login-continue") : null, true);
 
-    API.authenticate({ firstName: firstName, lastName: lastName, email: email })
-      .then(function (user) {
-        UI.setButtonLoading(el.loginForm ? UI.byId("login-continue") : null, false);
-
-        if (!user) {
-          UI.setFieldError(
-            "login-email",
-            "Dati non trovati nell'anagrafica. Contatta l'amministratore."
-          );
-          return;
-        }
-
-        /* Salva la sessione e il profilo locale. */
-        Auth.login(user);
-        state.loginUser = user;
-
-        if (Auth.hasCompletedOnboarding(user)) {
-          requireNotifications();
-        } else {
-          /* Primo accesso: completa strumenti e divisa. */
-          startOnboardingForUser(user);
-        }
-      })
-      .catch(function () {
-        UI.setButtonLoading(el.loginForm ? UI.byId("login-continue") : null, false);
+    API.sendLoginLink(email).then(function (res) {
+      UI.setButtonLoading(el.loginForm ? UI.byId("login-continue") : null, false);
+      if (res && res.ok) {
+        if (el.loginHint) el.loginHint.hidden = false;
+      } else {
         UI.setFieldError(
           "login-email",
-          "Accesso momentaneamente non disponibile. Riprova."
+          "Impossibile inviare il link. Controlla l'email e riprova."
         );
-      });
+      }
+    });
   }
 
   function bindLogin() {
     if (el.loginForm) {
       el.loginForm.addEventListener("submit", submitLogin);
     }
-    ["login-first", "login-last", "login-email"].forEach(function (id) {
+    ["login-email"].forEach(function (id) {
       var node = UI.byId(id);
       if (node) {
         node.addEventListener("input", function () {
@@ -873,9 +870,11 @@ window.App = (function () {
       if (!confirmed) return;
 
       Auth.logout();
+      if (window.API && typeof window.API.signOut === "function") {
+        window.API.signOut();
+      }
       state.view = DEFAULT_VIEW;
-      if (Auth.isDebug()) requireAccess();
-      else requireLogin();
+      UI.showScreen("screen-login");
       UI.toast("Sessione chiusa.", "info");
     });
   }

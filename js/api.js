@@ -17,7 +17,11 @@ window.API = (function () {
   "use strict";
 
   var METHODS = [
-    "authenticate",
+    "sendLoginLink",
+    "completeLoginLink",
+    "getAuthUser",
+    "isEmailLink",
+    "signOut",
     "getUsers",
     "createUser",
     "updateUser",

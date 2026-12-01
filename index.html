@@ -92,30 +92,14 @@
         </div>
         <h1 class="gate__title">Accedi</h1>
         <p class="gate__text">
-          Inserisci i dati che l'amministratore ha registrato per te
-          (Nome, Cognome ed Email). Al primo accesso completa il tuo
-          profilo degli strumenti e della divisa.
+          Inserisci la tua email (quella che l'amministratore ha registrato
+          per te). Ti invieremo un link di accesso: un clic e sei dentro.
+          Al primo accesso completa il profilo di strumenti e divisa.
         </p>
 
         <form class="form" id="login-form" novalidate autocomplete="on">
           <div class="field">
-            <label class="field__label" for="login-first">Nome</label>
-            <input class="field__input" id="login-first" name="firstName"
-                   type="text" inputmode="text" autocomplete="given-name"
-                   placeholder="Es. Marco" maxlength="40" required />
-            <p class="field__error" data-error-for="login-first"></p>
-          </div>
-
-          <div class="field">
-            <label class="field__label" for="login-last">Cognome</label>
-            <input class="field__input" id="login-last" name="lastName"
-                   type="text" inputmode="text" autocomplete="family-name"
-                   placeholder="Es. Rossi" maxlength="40" required />
-            <p class="field__error" data-error-for="login-last"></p>
-          </div>
-
-          <div class="field">
-            <label class="field__label" for="login-email">Email</label>
+            <label class="field__label" for="login-email">La tua email</label>
             <input class="field__input" id="login-email" name="email" type="email"
                    inputmode="email" autocomplete="email"
                    placeholder="Es. marco.rossi@email.it" maxlength="80" required />
@@ -123,13 +107,12 @@
           </div>
 
           <button class="btn btn--primary btn--block" type="submit" id="login-continue">
-            Accedi
+            Invia link di accesso
           </button>
         </form>
 
         <p class="gate__hint" id="login-hint" hidden>
-          Cerca di fare il login: se i dati non corrispondono, contatta
-          l'amministratore.
+          Ti abbiamo inviato un link di accesso via email. Apri il messaggio e clicca sul link per entrare.
         </p>
       </div>
     </section>

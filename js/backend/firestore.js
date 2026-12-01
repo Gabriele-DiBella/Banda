@@ -149,7 +149,8 @@ window.backendFirestore = (function () {
       createdAt: stamp,
       updatedAt: stamp
     };
-    var id = (source.id && source.id !== "new") ? source.id : newId("usr");
+    // Chiave del documento = email del membro (minuscola).
+    var id = email;
     return db().collection("users").doc(id).set(user).then(function () {
       return Object.assign({ id: id }, user);
     });
@@ -192,58 +193,88 @@ window.backendFirestore = (function () {
     return firebase.auth();
   }
 
-  function storedToken() {
-    try { return window.localStorage.getItem("banda.fbToken") || null; }
-    catch (e) { return null; }
+  /* Email della sessione corrente (minuscola). */
+  function currentEmail() {
+    var u = firebase.auth().currentUser;
+    return (u && u.email) ? u.email.toLowerCase() : null;
   }
 
-  function clearToken() {
-    try { window.localStorage.removeItem("banda.fbToken"); return true; }
-    catch (e) { return false; }
+  function actionCodeSettings() {
+    var url = window.location.href.split("#")[0];
+    return { url: url, handleCodeInApp: true };
   }
 
-  /* Ripristina la sessione Firebase Auth ad ogni avvio, cosi le regole
-     di sicurezza (request.auth) restano valide tra una visita e l'altra. */
-  function restoreAuth() {
-    var token = storedToken();
-    if (!token) return Promise.resolve(false);
-    return firebaseAuth().signInWithCustomToken(token).then(function () {
-      return true;
+  /* Fase 1: invia il magic link all'email del membro. */
+  function sendLoginLink(email) {
+    email = String(email || "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      return Promise.resolve({ ok: false, error: "invalid_email" });
+    }
+    try { window.localStorage.setItem("banda.authEmail", email); } catch (e) {}
+    return firebaseAuth().sendSignInLinkToEmail(email, actionCodeSettings()).then(function () {
+      return { ok: true };
     }).catch(function () {
-      clearToken();
-      return false;
+      return { ok: false, error: "send_failed" };
     });
   }
 
-  /* Login: la Cloud Function "login" valida l'identita (email + nome +
-     cognome) sull'anagrafica gestita dagli admin e rilascia un custom
-     token legato all'id utente; con quel token il client si autentica su
-     Firebase Auth e le regole di sicurezza funzionano. */
-  function authenticate(credentials) {
-    var payload = {
-      firstName: String((credentials && credentials.firstName) || "").trim(),
-      lastName: String((credentials && credentials.lastName) || "").trim(),
-      email: String((credentials && credentials.email) || "").trim().toLowerCase()
-    };
-    if (!payload.email) return Promise.resolve(null);
+  /* Vero se l'URL corrente e il ritorno dal magic link. */
+  function isEmailLink() {
+    try { return firebaseAuth().isSignInWithEmailLink(window.location.href); }
+    catch (e) { return false; }
+  }
 
-    return fetch(authenticationEndpoint(), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    }).then(function (res) {
-      return res.json().then(function (data) {
-        if (!res.ok || !data || !data.token || !data.user) return null;
-        return firebaseAuth().signInWithCustomToken(data.token).then(function () {
-          try { window.localStorage.setItem("banda.fbToken", data.token); } catch (e) {}
-          state.currentUserId = (data.user && data.user.id) || null;
-          return data.user;
-        }).catch(function () {
-          return null;
-        });
-      });
+  /* Fase 2: completa l'accesso dal link e restituisce l'anagrafica. */
+  function completeLoginLink(email) {
+    email = String(email || "").trim().toLowerCase();
+    if (!email) {
+      try { email = window.localStorage.getItem("banda.authEmail"); } catch (e) {}
+    }
+    if (!email) return Promise.resolve(null);
+    return firebaseAuth().signInWithEmailLink(email, window.location.href).then(function (cred) {
+      var e = ((cred.user && cred.user.email) || email).toLowerCase();
+      state.currentUserId = e;
+      try { window.localStorage.removeItem("banda.authEmail"); } catch (err) {}
+      return fetchUserByEmail(e);
     }).catch(function () {
       return null;
+    });
+  }
+
+  function fetchUserByEmail(email) {
+    if (!email) return Promise.resolve(null);
+    return db().collection("users").doc(email).get().then(function (doc) {
+      if (!doc.exists) return null;
+      var u = out(doc); u.id = email;
+      return u;
+    }).catch(function () {
+      return null;
+    });
+  }
+
+  /* Utente corrente dall'anagrafica (se autenticato). */
+  function getAuthUser() {
+    var e = currentEmail();
+    if (!e) return Promise.resolve(null);
+    return fetchUserByEmail(e);
+  }
+
+  function signOut() {
+    try { window.localStorage.removeItem("banda.authEmail"); } catch (e) {}
+    state.currentUserId = null;
+    return firebaseAuth().signOut().then(function () { return true; }).catch(function () { return false; });
+  }
+
+  /* Ripristina la sessione: ascolta lo stato Firebase Auth.
+     Le regole di sicurezza (request.auth.token.email) restano valide
+     tra una visita e l'altra grazie alla persistenza di Firebase Auth. */
+  function restoreAuth() {
+    return new Promise(function (resolve) {
+      firebaseAuth().onAuthStateChanged(function (user) {
+        if (user && user.email) state.currentUserId = user.email.toLowerCase();
+        else state.currentUserId = null;
+        resolve(!!user);
+      });
     });
   }
 
@@ -292,6 +323,7 @@ window.backendFirestore = (function () {
   function createEvent(payload) {
     var event = normalizeEvent(payload, null);
     return db().collection("events").doc(event.id).set(event).then(function () {
+      notifyAll(pushPayload(event, true), currentEmail());
       return event;
     });
   }
@@ -301,6 +333,7 @@ window.backendFirestore = (function () {
       if (!current) return null;
       var event = normalizeEvent(payload, current);
       return db().collection("events").doc(id).set(event).then(function () {
+        notifyAll(pushPayload(event, false), currentEmail());
         return event;
       });
     });
@@ -426,8 +459,36 @@ window.backendFirestore = (function () {
     };
     var id = newId("xchg");
     return db().collection("exchange_requests").doc(id).set(request).then(function () {
+      checkExchangeMatch(request);
       return Object.assign({ id: id }, request);
     });
+  }
+
+  function normSize(s) { return String(s || "").trim().toUpperCase(); }
+
+  /* Se la richiesta crea un abbinamento, avvisa l'ALTRO membro. */
+  function checkExchangeMatch(req) {
+    db().collection("exchange_requests").get().then(function (snap) {
+      var target = null;
+      snap.docs.forEach(function (d) {
+        var o = d.data();
+        if (o.ownerId === req.ownerId) return;
+        if (o.item !== req.item) return;
+        if (normSize(o.haveSize) === normSize(req.wantSize) &&
+            normSize(o.wantSize) === normSize(req.haveSize)) {
+          target = o.ownerId;
+        }
+      });
+      if (target) {
+        notifyTo([target], {
+          title: "Match divisa!",
+          body: "Qualcuno vuole scambiare il tuo " + (req.itemLabel || req.item) +
+            " (" + normSize(req.haveSize) + ").",
+          tag: "exchange-match",
+          data: { url: "./index.html?view=exchange" }
+        });
+      }
+    }).catch(function () {});
   }
 
   function deleteExchange(id) {
@@ -731,10 +792,68 @@ window.backendFirestore = (function () {
     return h.toString(16);
   }
 
+  /* ----------------------------------------------------------
+   * Notifiche via Cloudflare Worker (gratis): registra la
+   * sottoscrizione e invia notifiche Web Push.
+   * -------------------------------------------------------- */
+  function pushWorkerUrl() {
+    var c = window.APP_CONFIG && window.APP_CONFIG.push;
+    return (c && c.workerUrl) || null;
+  }
+
+  function workerPost(path, body) {
+    var url = pushWorkerUrl();
+    if (!url) return Promise.resolve(null);
+    return fetch(url + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {})
+    }).then(function (res) {
+      return res.json().then(function (j) { return j; }).catch(function () { return {}; });
+    }).catch(function () {
+      return null;
+    });
+  }
+
+  function notifyAll(payload, excludeEmail) {
+    var exclude = (excludeEmail != null ? String(excludeEmail).toLowerCase() : null) || currentEmail();
+    return workerPost("/api/notify", { payload: payload, exclude: exclude || undefined });
+  }
+
+  function notifyTo(emails, payload) {
+    var to = Array.isArray(emails)
+      ? emails.map(function (e) { return String(e).toLowerCase(); })
+      : [];
+    return workerPost("/api/notify", { payload: payload, to: to });
+  }
+
+  function pushPayload(event, isNew) {
+    var when = event.date ? (event.date + (event.time ? " " + event.time : "")) : "";
+    return {
+      title: isNew ? (event.title || "Nuovo evento") : "Evento aggiornato",
+      body: (isNew ? "" : "Dati aggiornati: ") + (event.title || "Evento") +
+        (when ? " - " + when : "") + (event.location ? " - " + event.location : ""),
+      tag: "banda-event",
+      data: { url: "./index.html?view=events" }
+    };
+  }
+
   function savePushSubscription(subscription) {
     if (!subscription) return Promise.resolve(false);
     var data = typeof subscription.toJSON === "function" ? subscription.toJSON() : subscription;
     if (!data || !data.endpoint) return Promise.resolve(false);
+
+    var email = currentEmail();
+    var url = pushWorkerUrl();
+    if (url && email) {
+      try {
+        fetch(url + "/api/subscribe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: email, subscription: { endpoint: data.endpoint, keys: data.keys || null } })
+        }).catch(function () {});
+      } catch (e) {}
+    }
 
     var id = hash(data.endpoint);
     return db().collection("push_subscriptions").doc(id).set({
@@ -777,7 +896,11 @@ window.backendFirestore = (function () {
     isConfigured: isConfigured,
     ready: ready,
     isMock: function () { return false; },
-    authenticate: authenticate,
+    sendLoginLink: sendLoginLink,
+    completeLoginLink: completeLoginLink,
+    getAuthUser: getAuthUser,
+    isEmailLink: isEmailLink,
+    signOut: signOut,
     getUsers: getUsers,
     createUser: createUser,
     updateUser: updateUser,
