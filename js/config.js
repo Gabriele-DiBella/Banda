@@ -79,6 +79,15 @@ window.APP_CONFIG = (function () {
       rootFolderId: "1_oXec9wVIMseXa1m_zOe0UHdrt3Q9ADB",
       /* Scope minimi richiesti */
       scopes: ["https://www.googleapis.com/auth/drive.file"]
+    },
+
+    /* ----- Notifiche push (Cloudflare Worker gratuito) -----
+       Invia le notifiche Web Push registrando le sottoscrizioni in
+       Cloudflare KV e richiamando il Worker (/subscribe, /notify).
+       Sostituisce le Cloud Functions (che richiedevano il piano a
+       pagamento Blaze). */
+    push: {
+      workerUrl: "https://banda-push.bandarozzano.workers.dev"
     }
   };
 })();
