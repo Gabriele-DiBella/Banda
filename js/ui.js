@@ -248,6 +248,155 @@ window.UI = (function () {
   }
 
   /* ----------------------------------------------------------
+   * Dropdown custom (esteticamente allineato all'app)
+   * options: [{ value, label }]
+   * -------------------------------------------------------- */
+  function buildDropdown(container, options, value, onChange) {
+    if (!container) return null;
+
+    var opts = options || [];
+    var current = null;
+    for (var i = 0; i < opts.length; i++) {
+      if (opts[i].value === value) current = opts[i];
+    }
+    if (!current && opts.length) current = opts[0];
+
+    container.innerHTML = "";
+
+    var wrap = document.createElement("div");
+    wrap.className = "dropdown";
+
+    var trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "dropdown__trigger";
+    trigger.setAttribute("aria-haspopup", "listbox");
+
+    var label = document.createElement("span");
+    label.className = "dropdown__label";
+    label.textContent = current ? current.label : "";
+    trigger.appendChild(label);
+
+    var chevron = svgChevron();
+    trigger.appendChild(chevron);
+    wrap.appendChild(trigger);
+
+    var menu = document.createElement("div");
+    menu.className = "dropdown__menu";
+    menu.setAttribute("role", "listbox");
+    menu.hidden = true;
+
+    opts.forEach(function (opt) {
+      var isCurrent = current && opt.value === current.value;
+      var item = document.createElement("button");
+      item.type = "button";
+      item.className = "dropdown__item" + (isCurrent ? " is-selected" : "");
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", isCurrent ? "true" : "false");
+      item.dataset.value = opt.value;
+      item.textContent = opt.label;
+      item.addEventListener("click", function () {
+        current = opt;
+        label.textContent = opt.label;
+        close();
+        if (typeof onChange === "function") onChange(opt.value, opt);
+      });
+      menu.appendChild(item);
+    });
+    wrap.appendChild(menu);
+    container.appendChild(wrap);
+
+    function close() {
+      menu.hidden = true;
+      wrap.classList.remove("is-open");
+    }
+
+    trigger.addEventListener("click", function (event) {
+      event.stopPropagation();
+      menu.hidden = !menu.hidden;
+      wrap.classList.toggle("is-open", !menu.hidden);
+    });
+
+    /* Chiude se si clicca fuori. */
+    document.addEventListener(
+      "pointerdown",
+      function (event) {
+        if (!wrap.contains(event.target)) close();
+      }
+    );
+
+    return {
+      getValue: function () {
+        return current ? current.value : null;
+      },
+      setValue: function (v) {
+        for (var j = 0; j < opts.length; j++) {
+          if (opts[j].value === v) {
+            current = opts[j];
+            label.textContent = current.label;
+            break;
+          }
+        }
+      }
+    };
+  }
+
+  function svgChevron() {
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "16");
+    svg.setAttribute("height", "16");
+    svg.classList.add("dropdown__chevron");
+    svg.setAttribute("aria-hidden", "true");
+    var path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "M6 9l6 6 6-6");
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-width", "2");
+    path.setAttribute("stroke-linecap", "round");
+    path.setAttribute("stroke-linejoin", "round");
+    svg.appendChild(path);
+    return svg;
+  }
+
+  /* Selettore grafico della divisa (elementi posseduti).
+     onToggle(itemId, isSelected). */
+  function renderUniformPicker(container, selected, onToggle) {
+    if (!container || !window.Auth) return;
+    container.innerHTML = "";
+
+    var chosen = selected || [];
+    (window.Auth.UNIFORM_ITEMS || []).forEach(function (item) {
+      var isOn = chosen.indexOf(item.id) !== -1;
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "uniform" + (isOn ? " uniform--on" : "");
+      btn.dataset.item = item.id;
+      btn.setAttribute("aria-pressed", isOn ? "true" : "false");
+
+      var mark = document.createElement("span");
+      mark.className = "uniform__mark";
+      btn.appendChild(mark);
+      btn.appendChild(document.createTextNode(item.label));
+
+      btn.addEventListener("click", function () {
+        var nowSelected = !btn.classList.contains("uniform--on");
+        btn.classList.toggle("uniform--on", nowSelected);
+        btn.setAttribute("aria-pressed", nowSelected ? "true" : "false");
+        if (typeof onToggle === "function") onToggle(item.id, nowSelected);
+      });
+
+      container.appendChild(btn);
+    });
+  }
+
+  function getSelectedUniform(container) {
+    if (!container) return [];
+    return qsa(".uniform--on", container).map(function (btn) {
+      return btn.dataset.item;
+    });
+  }
+
+  /* ----------------------------------------------------------
    * Modale di conferma (promise based)
    * -------------------------------------------------------- */
   function confirmDialog(options) {
@@ -317,6 +466,9 @@ window.UI = (function () {
     clearAllFieldErrors: clearAllFieldErrors,
     renderInstruments: renderInstruments,
     getSelectedInstruments: getSelectedInstruments,
+    buildDropdown: buildDropdown,
+    renderUniformPicker: renderUniformPicker,
+    getSelectedUniform: getSelectedUniform,
     initials: initials,
     setText: setText,
     create: create,

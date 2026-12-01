@@ -117,6 +117,7 @@ window.Format = (function () {
 
   return {
     MONTHS_SHORT: MONTHS_SHORT,
+    MONTHS_FULL: MONTHS_FULL,
     parseDateParts: parseDateParts,
     toLocalDate: toLocalDate,
     monthShort: monthShort,

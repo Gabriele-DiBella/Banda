@@ -11,5 +11,5 @@
 self.PUSH_CONFIG = {
   /* Chiave pubblica VAPID (base64url, punto non compresso 0x04||X||Y). */
   vapidPublicKey:
-    "BPJX8OMMtABT-QdMkvlCYjEp4rzb-6NA8Bgc8MKkP6ANvfCiGLZOBTz7s3D7SVXBzc1fGb4hBkpeFdyEdjfrGpc"
+    "BKn_L9GBdYSXIwMKgAC5-MTIcGEMuvB3Nd6RKDn47X8N-r1duaiF4t9aKiq3hjmjmlNkFzZ7e_PwAojCzmHWafs"
 };

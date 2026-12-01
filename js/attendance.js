@@ -126,7 +126,11 @@ window.Attendance = (function () {
 
   function selectEvent(id) {
     state.selectedId = id;
-    load().then(render);
+    UI.showLoader("Caricamento presenze");
+    load({ silent: true }).then(function () {
+      UI.hideLoader();
+      render();
+    });
   }
 
   function toggleDemo() {

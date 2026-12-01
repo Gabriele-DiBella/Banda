@@ -11,13 +11,15 @@ window.App = (function () {
 
   var SPLASH_MIN_MS = 900;
   var DEFAULT_VIEW = "home";
-  var VIEWS = ["home", "events", "scores", "attendance", "profile"];
+  var VIEWS = ["home", "events", "scores", "exchange", "attendance", "users", "profile"];
 
   var state = {
     step: 1,
-    draft: { firstName: "", lastName: "", email: "", instruments: [] },
+    draft: { firstName: "", lastName: "", email: "", instruments: [], uniform: [] },
     view: DEFAULT_VIEW,
-    pendingAttendanceEvent: null
+    pendingAttendanceEvent: null,
+    profileDirty: false,
+    loginUser: null
   };
 
   var el = {};
@@ -39,6 +41,7 @@ window.App = (function () {
     el.onbInstruments = UI.byId("onb-instruments");
     el.onbInstrumentsBack = UI.byId("onb-instruments-back");
     el.onbInstrumentsConfirm = UI.byId("onb-instruments-confirm");
+    el.onbUniform = UI.byId("onb-uniform");
 
     el.accessForm = UI.byId("access-form");
     el.accessCode = UI.byId("access-code");
@@ -57,18 +60,24 @@ window.App = (function () {
     el.topbarRole = UI.byId("topbar-role");
     el.btnOpenProfile = UI.byId("btn-open-profile");
 
-    el.statInstruments = UI.byId("stat-instruments");
-    el.statEvents = UI.byId("stat-events");
-    el.statNotifications = UI.byId("stat-notifications");
+    el.adminHomePanel = UI.byId("admin-home-panel");
+    el.adminAddEvent = UI.byId("btn-admin-add-event");
 
     el.profileForm = UI.byId("profile-form");
     el.profileFirstName = UI.byId("profile-first-name");
     el.profileLastName = UI.byId("profile-last-name");
     el.profileEmail = UI.byId("profile-email");
     el.profileInstruments = UI.byId("profile-instruments");
+    el.profileUniform = UI.byId("profile-uniform");
     el.profileRole = UI.byId("profile-role");
     el.btnResetProfile = UI.byId("btn-reset-profile");
     el.btnLogout = UI.byId("btn-logout");
+
+    el.loginForm = UI.byId("login-form");
+    el.loginFirst = UI.byId("login-first");
+    el.loginLast = UI.byId("login-last");
+    el.loginEmail = UI.byId("login-email");
+    el.loginHint = UI.byId("login-hint");
 
     el.notifBanner = UI.byId("notif-banner");
     el.notifBannerText = UI.byId("notif-banner-text");
@@ -92,6 +101,7 @@ window.App = (function () {
 
     bindOnboarding();
     bindAccess();
+    bindLogin();
     bindNotificationGate();
     bindShell();
     bindProfile();
@@ -99,6 +109,11 @@ window.App = (function () {
     Events.init({ onDataChanged: handleDataChanged });
     Attendance.init();
     Scores.init();
+    Exchanges.init({ onDataChanged: handleDataChanged });
+    Users.init();
+
+    /* Precarica gli scambi cosi la Home mostra subito gli abbinamenti. */
+    Exchanges.load({});
 
     updateTabbar();
     UI.showScreen("screen-splash");
@@ -109,11 +124,25 @@ window.App = (function () {
     PushManager.startPermissionWatch();
 
     window.setTimeout(function () {
-      if (Auth.hasProfile() && Auth.isLoggedIn()) {
-        requireNotifications();
-      } else {
-        /* Nessun profilo oppure sessione chiusa: accesso solo invito. */
+      var readyUser = Auth.hasProfile() && Auth.isLoggedIn();
+
+      if (readyUser) {
+        /* Se le notifiche sono già attive (es. dopo installazione PWA),
+         * salta il gate e vai direttamente alla home. */
+        if (PushManager.getPermission() === "granted") {
+          Events.ensureLoaded().then(function () {
+            renderHomeStats();
+            setActiveView("home");
+          });
+        } else {
+          requireNotifications();
+        }
+      } else if (Auth.isDebug()) {
+        /* Debug: vecchio accesso tramite codice d'invito. */
         requireAccess();
+      } else {
+        /* Produzione: login con Nome, Cognome, Email salvati dagli admin. */
+        requireLogin();
       }
     }, SPLASH_MIN_MS);
   }
@@ -122,6 +151,7 @@ window.App = (function () {
   function handleDataChanged() {
     renderHomeStats();
     Attendance.refresh();
+    if (window.Users) Users.refresh();
   }
 
   /* ----------------------------------------------------------
@@ -129,13 +159,15 @@ window.App = (function () {
    * -------------------------------------------------------- */
   function startOnboarding() {
     state.step = 1;
-    state.draft = { firstName: "", lastName: "", email: "", instruments: [] };
+    state.loginUser = null;
+    state.draft = { firstName: "", lastName: "", email: "", instruments: [], uniform: [] };
 
     if (el.onbFirstName) el.onbFirstName.value = "";
     if (el.onbLastName) el.onbLastName.value = "";
 
     UI.clearAllFieldErrors("screen-onboarding");
     UI.renderInstruments(el.onbInstruments, Auth.INSTRUMENT_GROUPS, [], toggleDraftInstrument);
+    if (el.onbUniform) UI.renderUniformPicker(el.onbUniform, [], toggleDraftUniform);
     setOnboardingStep(1);
     UI.showScreen("screen-onboarding");
   }
@@ -175,6 +207,14 @@ window.App = (function () {
     var index = list.indexOf(name);
 
     if (isSelected && index === -1) list.push(name);
+    else if (!isSelected && index !== -1) list.splice(index, 1);
+  }
+
+  function toggleDraftUniform(itemId, isSelected) {
+    var list = state.draft.uniform;
+    var index = list.indexOf(itemId);
+
+    if (isSelected && index === -1) list.push(itemId);
     else if (!isSelected && index !== -1) list.splice(index, 1);
   }
 
@@ -238,15 +278,21 @@ window.App = (function () {
     UI.clearFieldError("onb-instruments");
 
     state.draft.instruments = selected;
+    state.draft.uniform = UI.getSelectedUniform(el.onbUniform) || [];
     UI.setButtonLoading(el.onbInstrumentsConfirm, true);
     UI.showLoader("Salvataggio profilo");
+
+    /* In produzione il ruolo arriva dal backend (creato dall'admin);
+   * in debug resta il default utente. */
+    var role = (state.loginUser && state.loginUser.role) || Auth.ROLES.USER;
 
     var saved = Auth.saveUser({
       firstName: state.draft.firstName,
       lastName: state.draft.lastName,
       email: state.draft.email,
       instruments: selected,
-      role: Auth.ROLES.USER
+      uniform: state.draft.uniform,
+      role: role
     });
 
     window.setTimeout(function () {
@@ -259,6 +305,18 @@ window.App = (function () {
       }
 
       API.syncLocalMember(saved);
+
+      /* Primo accesso completato: salva strumenti/divisa e segna il flag. */
+      if (state.loginUser) {
+        var dbUser = state.loginUser;
+        state.loginUser = null;
+        API.updateUser(dbUser.id, {
+          instruments: selected,
+          uniform: state.draft.uniform,
+          firstLoginDone: true
+        });
+      }
+
       UI.toast("Profilo salvato. Benvenuto!", "success");
       requireNotifications();
     }, 520);
@@ -371,6 +429,116 @@ window.App = (function () {
     }
   }
 
+  /* ----------------------------------------------------------
+   * Login (produzione): Nome, Cognome, Email pre-salvati dagli admin
+   * -------------------------------------------------------- */
+  function requireLogin() {
+    clearLoginErrors();
+    UI.showScreen("screen-login");
+  }
+
+  function clearLoginErrors() {
+    ["login-first", "login-last", "login-email"].forEach(function (id) {
+      UI.clearFieldError(id);
+    });
+  }
+
+  function submitLogin(event) {
+    if (event) event.preventDefault();
+    clearLoginErrors();
+
+    var firstName = (el.loginFirst && el.loginFirst.value ? el.loginFirst.value : "").trim();
+    var lastName = (el.loginLast && el.loginLast.value ? el.loginLast.value : "").trim();
+    var email = (el.loginEmail && el.loginEmail.value ? el.loginEmail.value : "").trim();
+
+    var ok = true;
+    if (firstName.length < 2) {
+      UI.setFieldError("login-first", "Inserisci il nome.");
+      ok = false;
+    }
+    if (lastName.length < 2) {
+      UI.setFieldError("login-last", "Inserisci il cognome.");
+      ok = false;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      UI.setFieldError("login-email", "Inserisci un'email valida.");
+      ok = false;
+    }
+    if (!ok) return;
+
+    UI.setButtonLoading(el.loginForm ? UI.byId("login-continue") : null, true);
+
+    API.authenticate({ firstName: firstName, lastName: lastName, email: email })
+      .then(function (user) {
+        UI.setButtonLoading(el.loginForm ? UI.byId("login-continue") : null, false);
+
+        if (!user) {
+          UI.setFieldError(
+            "login-email",
+            "Dati non trovati nell'anagrafica. Contatta l'amministratore."
+          );
+          return;
+        }
+
+        /* Salva la sessione e il profilo locale. */
+        Auth.login(user);
+        state.loginUser = user;
+
+        if (Auth.hasCompletedOnboarding(user)) {
+          requireNotifications();
+        } else {
+          /* Primo accesso: completa strumenti e divisa. */
+          startOnboardingForUser(user);
+        }
+      })
+      .catch(function () {
+        UI.setButtonLoading(el.loginForm ? UI.byId("login-continue") : null, false);
+        UI.setFieldError(
+          "login-email",
+          "Accesso momentaneamente non disponibile. Riprova."
+        );
+      });
+  }
+
+  function bindLogin() {
+    if (el.loginForm) {
+      el.loginForm.addEventListener("submit", submitLogin);
+    }
+    ["login-first", "login-last", "login-email"].forEach(function (id) {
+      var node = UI.byId(id);
+      if (node) {
+        node.addEventListener("input", function () {
+          UI.clearFieldError(id);
+        });
+      }
+    });
+  }
+
+  /* Onboarding ridotto al solo passo strumenti/divisa, con i dati di
+     identita gia presi dall'anagrafica dell'amministratore (primo login). */
+  function startOnboardingForUser(user) {
+    state.step = 2;
+    state.draft = {
+      firstName: user.firstName || "",
+      lastName: user.lastName || "",
+      email: user.email || "",
+      instruments: [],
+      uniform: Array.isArray(user.uniform) ? user.uniform.slice() : []
+    };
+
+    if (el.onbFirstName) el.onbFirstName.value = state.draft.firstName;
+    if (el.onbLastName) el.onbLastName.value = state.draft.lastName;
+    if (el.onbEmail) el.onbEmail.value = state.draft.email;
+
+    UI.clearAllFieldErrors("screen-onboarding");
+    UI.renderInstruments(el.onbInstruments, Auth.INSTRUMENT_GROUPS, [], toggleDraftInstrument);
+    if (el.onbUniform) {
+      UI.renderUniformPicker(el.onbUniform, state.draft.uniform, toggleDraftUniform);
+    }
+    setOnboardingStep(2);
+    UI.showScreen("screen-onboarding");
+  }
+
   function requireNotifications() {
     UI.showScreen("screen-notifications");
     renderNotificationGate();
@@ -443,7 +611,6 @@ window.App = (function () {
           .then(function () {
             UI.hideLoader();
             renderNotificationGate();
-            renderStatNotifications();
           })
           .catch(function () {
             UI.hideLoader();
@@ -495,7 +662,6 @@ window.App = (function () {
     renderRoleControl();
     renderHomeStats();
     renderProfileForm();
-    renderStatNotifications();
     renderInstallState();
 
     /* Fase 6: allinea la preferenza, mostra il banner se serve e
@@ -512,15 +678,16 @@ window.App = (function () {
   function updateTabbar() {
     var isAdmin = Auth.isAdmin();
     var attendanceTab = UI.qs('.tab[data-tab="attendance"]');
+    var usersTab = UI.qs('.tab[data-tab="users"]');
 
     if (attendanceTab) attendanceTab.hidden = !isAdmin;
-    if (el.tabbar) el.tabbar.classList.toggle("tabbar--five", isAdmin);
+    if (usersTab) usersTab.hidden = !isAdmin;
   }
 
   function setActiveView(name) {
     var view = VIEWS.indexOf(name) !== -1 ? name : DEFAULT_VIEW;
 
-    if (view === "attendance" && !Auth.isAdmin()) view = DEFAULT_VIEW;
+    if ((view === "attendance" || view === "users") && !Auth.isAdmin()) view = DEFAULT_VIEW;
 
     state.view = view;
 
@@ -539,14 +706,19 @@ window.App = (function () {
     if (view === "home") {
       renderHomeStats();
       Events.renderHome();
+      if (window.Exchanges) Exchanges.refresh();
     } else if (view === "events") {
       Events.onViewEnter();
     } else if (view === "scores") {
       Scores.onViewEnter();
+    } else if (view === "exchange") {
+      Exchanges.onViewEnter();
     } else if (view === "attendance") {
       var target = state.pendingAttendanceEvent;
       state.pendingAttendanceEvent = null;
       Attendance.onViewEnter(target);
+    } else if (view === "users") {
+      Users.onViewEnter();
     } else if (view === "profile") {
       renderProfileForm();
     }
@@ -574,16 +746,12 @@ window.App = (function () {
   }
 
   function renderHomeStats() {
-    var user = Auth.getUser();
-    var instruments = user && user.instruments ? user.instruments.length : 0;
-
-    if (el.statInstruments) el.statInstruments.textContent = String(instruments);
-    if (el.statEvents) el.statEvents.textContent = String(Events.upcoming().length);
-    renderStatNotifications();
+    updateAdminHome();
   }
 
-  function renderStatNotifications() {
-    if (el.statNotifications) el.statNotifications.textContent = PushManager.getStatusLabel();
+  /* Mostra il riquadro "Aggiungi evento" nella Home solo per l'admin. */
+  function updateAdminHome() {
+    if (el.adminHomePanel) el.adminHomePanel.hidden = !Auth.isAdmin();
   }
 
   /* ----------------------------------------------------------
@@ -593,11 +761,19 @@ window.App = (function () {
     var user = Auth.getUser();
     if (!user) return;
 
+    /* Ricaricando i valori salvati, eventuali edit precedenti decadono. */
+    state.profileDirty = false;
+
     if (el.profileFirstName) el.profileFirstName.value = user.firstName || "";
     if (el.profileLastName) el.profileLastName.value = user.lastName || "";
     if (el.profileEmail) el.profileEmail.value = user.email || "";
 
     UI.renderInstruments(el.profileInstruments, Auth.INSTRUMENT_GROUPS, user.instruments || [], null);
+    if (el.profileUniform) {
+      UI.renderUniformPicker(el.profileUniform, user.uniform || [], function () {
+        state.profileDirty = true;
+      });
+    }
     UI.clearFieldError("profile-first-name");
     UI.clearFieldError("profile-last-name");
     UI.clearFieldError("profile-email");
@@ -607,6 +783,11 @@ window.App = (function () {
 
   function renderRoleControl() {
     if (!el.profileRole) return;
+
+    /* In produzione il ruolo e assegnato dal backend: il selettore
+       manuale compare solo in debug. */
+    var field = el.profileRole.closest ? el.profileRole.closest(".field") : null;
+    if (field) field.hidden = !Auth.isDebug();
 
     var role = Auth.getRole();
     UI.qsa(".segmented__item", el.profileRole).forEach(function (item) {
@@ -623,12 +804,13 @@ window.App = (function () {
     var lastName = validateName(el.profileLastName, "profile-last-name", "un cognome valido");
     var email = validateEmail(el.profileEmail, "profile-email", true);
     var instruments = UI.getSelectedInstruments(el.profileInstruments);
+    var uniform = UI.getSelectedUniform(el.profileUniform);
 
-    if (!firstName || !lastName || !email) return;
+    if (!firstName || !lastName || !email) return false;
 
     if (instruments.length === 0) {
       UI.setFieldError("profile-instruments", "Seleziona almeno uno strumento.");
-      return;
+      return false;
     }
     UI.clearFieldError("profile-instruments");
 
@@ -639,16 +821,18 @@ window.App = (function () {
       firstName: firstName,
       lastName: lastName,
       email: email,
-      instruments: instruments
+      instruments: instruments,
+      uniform: uniform
     });
 
     UI.setButtonLoading(saveButton, false);
 
     if (!saved) {
       UI.toast("Salvataggio non riuscito.", "error");
-      return;
+      return false;
     }
 
+    state.profileDirty = false;
     UI.toast("Profilo aggiornato.", "success");
     renderTopbar();
     renderHomeStats();
@@ -657,6 +841,7 @@ window.App = (function () {
     API.syncLocalMember(saved).then(function () {
       Attendance.refresh();
     });
+    return true;
   }
 
   function resetProfile() {
@@ -671,7 +856,8 @@ window.App = (function () {
 
       Auth.clearUser();
       state.view = DEFAULT_VIEW;
-      requireAccess();
+      if (Auth.isDebug()) requireAccess();
+      else requireLogin();
     });
   }
 
@@ -688,18 +874,24 @@ window.App = (function () {
 
       Auth.logout();
       state.view = DEFAULT_VIEW;
-      requireAccess();
+      if (Auth.isDebug()) requireAccess();
+      else requireLogin();
       UI.toast("Sessione chiusa.", "info");
     });
   }
 
   function changeRole(role) {
+    if (!Auth.isDebug()) {
+      UI.toast("Il ruolo e assegnato dall'amministratore.", "info");
+      return;
+    }
     if (!role || role === Auth.getRole()) return;
 
     Auth.setRole(role);
     renderRoleControl();
     renderTopbar();
     updateTabbar();
+    updateAdminHome();
 
     UI.toast(
       role === Auth.ROLES.ADMIN
@@ -726,6 +918,7 @@ window.App = (function () {
       var node = UI.byId(id);
       if (node) {
         node.addEventListener("input", function () {
+          state.profileDirty = true;
           UI.clearFieldError(id);
         });
       }
@@ -733,6 +926,7 @@ window.App = (function () {
 
     if (el.profileInstruments) {
       el.profileInstruments.addEventListener("click", function () {
+        state.profileDirty = true;
         UI.clearFieldError("profile-instruments");
       });
     }
@@ -819,7 +1013,6 @@ window.App = (function () {
   function afterNotifFix(result) {
     UI.hideLoader();
     renderNotificationGate();
-    renderStatNotifications();
     renderNotifBanner();
 
     if (result === "granted") {
@@ -877,13 +1070,34 @@ window.App = (function () {
       syncNotifPreference();
       PushManager.ensurePushSubscription();
     }
-    renderStatNotifications();
     renderNotifBanner();
   }
 
   /* ----------------------------------------------------------
    * Installazione PWA
    * -------------------------------------------------------- */
+  /* Istruzioni d'installazione per il browser/piattaforma in uso. */
+  function installGuideText() {
+    var ua = window.navigator.userAgent || "";
+
+    if (PushManager.isIOS()) {
+      return "Su iPhone/iPad apri il sito in Safari, tocca Condividi (il quadrato con la freccia) e scegli \"Aggiungi a Home\". Banda comparirà sulla schermata Home come un'app vera e propria.";
+    }
+    if (/Android/i.test(ua)) {
+      return "Su Android apri il menu del browser (i tre puntini) e scegli \"Installa app\" o \"Aggiungi a Home\". Se compare anche l'invito \"Installa\", usalo per averla subito sullo schermo.";
+    }
+    return "Apri il menu del browser e scegli \"Installa app\" o \"Aggiungi a Home\" per mettere Banda sulla schermata iniziale.";
+  }
+
+  function showInstallGuide() {
+    UI.confirm({
+      title: "Installa Banda",
+      text: installGuideText(),
+      confirmLabel: "Ho capito",
+      cancelLabel: "Chiudi"
+    });
+  }
+
   function renderInstallState() {
     if (!el.installPanel) return;
 
@@ -892,30 +1106,53 @@ window.App = (function () {
       return;
     }
 
-    var canInstall = PushManager.canInstall();
     var insecure = PushManager.getContext() === "insecure";
-
     el.installPanel.hidden = false;
-    if (el.installBadge) el.installBadge.textContent = canInstall ? "Consigliato" : "Guida";
 
     if (el.installText) {
       if (insecure) {
-        el.installText.textContent = "Apri il sito in HTTPS per poterlo installare sul dispositivo.";
+        el.installText.textContent = "Apri il sito in HTTPS per poter installare Banda sul dispositivo.";
       } else if (PushManager.needsIosInstructions()) {
-        el.installText.textContent = "Su iPhone tocca Condividi e scegli \"Aggiungi a Home\".";
-      } else if (canInstall) {
-        el.installText.textContent =
-          "Installa Banda per averla a portata di mano e usarla anche offline.";
+        el.installText.textContent = "Su iPhone tocca Condividi e scegli \"Aggiungi a Home\": Banda diventa un'app vera.";
       } else {
-        el.installText.textContent =
-          "Usa il menu del browser e scegli \"Installa app\" o \"Aggiungi a Home\".";
+        el.installText.textContent = "Premi il pulsante per installare Banda sul dispositivo e usarla anche offline.";
       }
     }
 
-    if (el.btnInstall) el.btnInstall.hidden = !canInstall;
+    /* Pulsante sempre visibile (nei contesti che lo consentono): se il
+       browser non offre l'installazione automatica, mostra le istruzioni. */
+    if (el.btnInstall) el.btnInstall.hidden = insecure;
+  }
+
+  /* Cambio tab: se ci sono modifiche non salvate nel profilo chiede
+     all'utente se vuole salvarle (Salva) o annullare (Annulla). */
+  function requestTabChange(next) {
+    if (next === state.view) return;
+
+    if (state.view !== "profile" || !state.profileDirty) {
+      setActiveView(next);
+      return;
+    }
+
+    UI.confirm({
+      title: "Modifiche non salvate",
+      text: "Hai modifiche non salvate nel profilo. Salvarle prima di continuare?",
+      confirmLabel: "Salva",
+      cancelLabel: "Annulla"
+    }).then(function (saveAndContinue) {
+      if (!saveAndContinue) return;
+      if (saveProfile() !== false) setActiveView(next);
+    });
   }
 
   function bindShell() {
+    if (el.adminAddEvent) {
+      el.adminAddEvent.addEventListener("click", function () {
+        setActiveView("events");
+        Events.openNew();
+      });
+    }
+
     if (el.btnOpenProfile) {
       el.btnOpenProfile.addEventListener("click", function () {
         setActiveView("profile");
@@ -925,23 +1162,29 @@ window.App = (function () {
     if (el.tabs) {
       el.tabs.forEach(function (tab) {
         tab.addEventListener("click", function () {
-          setActiveView(tab.getAttribute("data-tab"));
+          requestTabChange(tab.getAttribute("data-tab"));
         });
       });
     }
 
     if (el.btnInstall) {
       el.btnInstall.addEventListener("click", function () {
-        UI.setButtonLoading(el.btnInstall, true);
+        /* iOS non ha l'installazione programmatica: mostra le istruzioni. */
+        if (PushManager.needsIosInstructions()) {
+          showInstallGuide();
+          return;
+        }
 
+        UI.setButtonLoading(el.btnInstall, true);
         PushManager.promptInstall().then(function (outcome) {
           UI.setButtonLoading(el.btnInstall, false);
           renderInstallState();
 
           if (outcome === "accepted") UI.toast("Installazione avviata.", "success");
           else if (outcome === "dismissed") UI.toast("Installazione annullata.", "info");
-          else if (outcome === "unavailable") {
-            UI.toast("Usa il menu del browser per installare l'app.", "info");
+          else {
+            UI.toast("Il browser non offre l'installazione automatica.", "info");
+            showInstallGuide();
           }
         });
       });

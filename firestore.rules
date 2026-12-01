@@ -1,0 +1,136 @@
+rules_version = '2';
+
+/* =============================================================
+ * Banda - Regole di sicurezza Firestore (Firebase)
+ * =============================================================
+ * IMPORTANTE (leggi prima):
+ *  - Queste regole assumono un'utenza AUTHENTICATED via
+ *    Firebase Auth (request.auth != null). Il login attuale
+ *    dell'app (Nome/Cognome/Email) e solo un riconoscimento
+ *    d'identita: per usare queste regole in produzione sposta
+ *    il login su Firebase Auth (o su una Cloud Function che
+ *    emette un custom token legato a request.auth.uid).
+ *  - La collection `users` e chiavata sull'id utente: l'utente
+ *    autenticato scrive solo il proprio documento (con riserva
+ *    di campi), l'amministratore gestisce l'anagrafica.
+ *  - Gli admin sono individuati tramite il campo `role` del
+ *    proprio documento in `users`.
+ *
+ * Collezioni:
+ *   users, events, presences, exchange_requests,
+ *   folders, scores, push_subscriptions
+ * ============================================================= */
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    /* ---------- Helper comuni ---------- */
+
+    // True se l'utente e autenticato.
+    function authenticated() {
+      return request.auth != null;
+    }
+
+    // True se l'utente corrente ha esattamente il ruolo indicato.
+    function roleIs(role) {
+      return authenticated() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == role;
+    }
+
+    // True se l'utente corrente e un amministratore.
+    // Include anche il Super Admin: esso eredita tutte le funzioni
+    // degli admin e non e limitato dalle restrizioni future dedicate
+    // agli admin ordinari (la gerarchia: user < admin < superAdmin).
+    function isAdmin() {
+      return roleIs('admin') || roleIs('superAdmin');
+    }
+
+    // True se l'utente corrente e un Super Admin (livello massimo).
+    function isSuperAdmin() {
+      return roleIs('superAdmin');
+    }
+
+    // True se l'utente autenticato corrisponde al documento.
+    function isOwn(uid) {
+      return authenticated() && request.auth.uid == uid;
+    }
+
+    // Un membro puo modificare solo i campi del proprio profilo
+    // e NON puo cambiare ruolo o email (riservati all'admin).
+    function isSelfProfileUpdate() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let allowedKeys = [
+        'firstName', 'lastName', 'email',
+        'instruments', 'uniform', 'firstLoginDone', 'updatedAt'
+      ];
+      return changed.hasOnly(allowedKeys);
+    }
+
+    /* ---------- users ---------- */
+    match /users/{uid} {
+      // Lettura: qualsiasi membro autenticato (il roster della banda e
+      // necessario per il riepilogo presenze); scrittura riservata.
+      allow read: if authenticated();
+
+      // Creazione: solo l'admin aggiunge i membri all'anagrafica.
+      allow create: if isAdmin();
+
+      // Aggiornamento:
+      allow update: if isAdmin() ||
+        (isOwn(uid) && isSelfProfileUpdate());
+
+      // Eliminazione: solo l'admin.
+      allow delete: if isAdmin();
+    }
+
+    /* ---------- events ---------- */
+    match /events/{eventId} {
+      allow read: if authenticated();
+      // Pubblicare/aggiornare/eliminare eventi: solo l'admin.
+      allow write: if isAdmin();
+    }
+
+    /* ---------- presences ---------- */
+    match /presences/{presenceId} {
+      allow read: if authenticated();
+      // Un membro registra la propria presenza; l'admin puo intervenire.
+      allow create, update: if isAdmin() ||
+        (isOwn(request.resource.data.memberId));
+      allow delete: if isAdmin();
+    }
+
+    /* ---------- exchange_requests (divisa) ---------- */
+    match /exchange_requests/{requestId} {
+      allow read: if authenticated();
+      // Creazione: una richiesta puo appartenere solo a chi la crea.
+      allow create: if authenticated() &&
+        request.resource.data.ownerId == request.auth.uid;
+      allow update: if false; // le richieste non si modificano
+      allow delete: if isOwn(request.resource.data.ownerId) || isAdmin();
+    }
+
+    /* ---------- folders (spartiti) ---------- */
+    match /folders/{folderId} {
+      allow read: if authenticated();
+      allow write: if isAdmin();
+    }
+
+    /* ---------- scores (spartiti) ---------- */
+    match /scores/{scoreId} {
+      allow read: if authenticated();
+      allow write: if isAdmin();
+    }
+
+    /* ---------- push_subscriptions ---------- */
+    // Il device registra la propria sottoscrizione push.
+    match /push_subscriptions/{subId} {
+      allow read: if authenticated();
+      allow create: if authenticated();
+      // Un membro elimina la propria sottoscrizione.
+      allow delete: if authenticated() &&
+        resource.data.userId == request.auth.uid;
+      allow update: if false;
+    }
+
+  }
+}

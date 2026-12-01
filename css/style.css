@@ -34,6 +34,13 @@
   --accent-line: rgba(10, 111, 208, 0.5);
   --accent-contrast: #ffffff;
 
+  /* Accento oro sporadico (~10% dell'interfaccia): usato solo in
+     pochi punti sensati (contatore eventi, filo decorativo in alto). */
+  --gold: #c9972e;
+  --gold-strong: #e9c46a;
+  --gold-soft: rgba(233, 196, 106, 0.16);
+  --gold-line: rgba(233, 196, 106, 0.45);
+
   /* Semantici */
   --danger: #e0685f;
   --danger-soft: rgba(224, 104, 95, 0.12);
@@ -71,6 +78,9 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
+  /* Tiene conto dell'effetto touch: senza di questo Chrome/Android
+     disegna un rettangolo azzurro che non segue la forma dell'elemento. */
+  -webkit-tap-highlight-color: transparent;
 }
 
 html,
@@ -688,6 +698,13 @@ h3 {
   border: 1px solid var(--accent-line);
 }
 
+/* Contatore degli eventi in programma nella Home: accento oro. */
+#home-events-badge {
+  color: var(--gold-strong);
+  background: var(--gold-soft);
+  border-color: var(--gold-line);
+}
+
 .empty {
   display: flex;
   flex-direction: column;
@@ -768,25 +785,25 @@ h3 {
 .tabbar {
   flex: 0 0 auto;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(52px, 1fr));
   gap: 4px;
   padding: 8px 12px calc(var(--safe-bottom) + 10px);
   border-top: 1px solid var(--border);
   background: rgba(14, 14, 20, 0.9);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
+  justify-items: center;
 }
 
-/* Con l'utente amministratore compare la voce Presenze. */
-.tabbar--five {
-  grid-template-columns: repeat(5, 1fr);
-}
+/* Le voci amministrative (Presenze, Utenti) compaiono solo per
+   l'admin: il tabbar si adatta da solo con auto-fit. */
 
 .tab {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   padding: 9px 4px 7px;
   border-radius: var(--radius-sm);
@@ -804,8 +821,10 @@ h3 {
   transform: scale(0.94);
 }
 
+/* La tab selezionata usa l'accento oro: icona, testo e linea
+   indicatrice sopra il tasto diventano dorati. */
 .tab--active {
-  color: var(--accent-light);
+  color: var(--gold-strong);
 }
 
 .tab--active svg {
@@ -820,12 +839,15 @@ h3 {
   width: 22px;
   height: 3px;
   border-radius: var(--radius-pill);
-  background: var(--accent-light);
+  /* L'oro viene usato anche come colore di base, cosicche la linea
+     resta dorata anche durante la transizione di chiusura. */
+  background: var(--gold-strong);
   transform: translateX(-50%) scaleX(0);
   transition: transform var(--dur) var(--ease);
 }
 
 .tab--active::after {
+  box-shadow: 0 0 8px rgba(233, 196, 106, 0.55);
   transform: translateX(-50%) scaleX(1);
 }
 

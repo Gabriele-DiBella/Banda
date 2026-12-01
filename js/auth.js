@@ -23,7 +23,7 @@ window.Auth = (function () {
      NON e una sicurezza (e visibile nel sorgente): serve a impedire
      l'accesso casuale al sito, come richiesto dal piano di rilascio. */
   var MOCK_INVITE_CODE = "BND-2026";
-  var ROLES = { USER: "user", ADMIN: "admin" };
+  var ROLES = { USER: "user", ADMIN: "admin", SUPER_ADMIN: "superAdmin" };
 
   function newUserId() {
     return "usr_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
@@ -74,6 +74,26 @@ window.Auth = (function () {
     }
   ];
 
+  /* Elementi della divisa (possesso + scambi). */
+  var UNIFORM_ITEMS = [
+    { id: "hat", label: "Cappello" },
+    { id: "shirt_summer", label: "Camicia estiva (maniche corte)" },
+    { id: "shirt_winter", label: "Camicia invernale (maniche lunghe)" },
+    { id: "jacket", label: "Giacca" },
+    { id: "pants", label: "Pantaloni" },
+    { id: "tie", label: "Cravatta" }
+  ];
+
+  /* Taglie disponibili per gli scambi di divisa. */
+  var SIZES = ["S", "M", "L", "XL"];
+
+  function uniformLabel(itemId) {
+    for (var i = 0; i < UNIFORM_ITEMS.length; i++) {
+      if (UNIFORM_ITEMS[i].id === itemId) return UNIFORM_ITEMS[i].label;
+    }
+    return "";
+  }
+
   /* ----------------------------------------------------------
    * Accesso sicuro al localStorage (evita crash in contesti
    * dove lo storage non e disponibile o e pieno).
@@ -114,7 +134,9 @@ window.Auth = (function () {
       lastName: typeof data.lastName === "string" ? data.lastName.trim() : "",
       email: typeof data.email === "string" ? data.email.trim().toLowerCase() : "",
       instruments: Array.isArray(data.instruments) ? data.instruments.slice() : [],
-      role: data.role === ROLES.ADMIN ? ROLES.ADMIN : ROLES.USER,
+      uniform: Array.isArray(data.uniform) ? data.uniform.slice() : [],
+      role: data.role === ROLES.SUPER_ADMIN ? ROLES.SUPER_ADMIN
+        : (data.role === ROLES.ADMIN ? ROLES.ADMIN : ROLES.USER),
       createdAt: data.createdAt || null,
       updatedAt: data.updatedAt || null
     };
@@ -149,6 +171,7 @@ window.Auth = (function () {
       lastName: pick(profile && profile.lastName, (existing && existing.lastName) || ""),
       email: pick(profile && profile.email, (existing && existing.email) || ""),
       instruments: pick(profile && profile.instruments, (existing && existing.instruments) || []),
+      uniform: pick(profile && profile.uniform, (existing && existing.uniform) || []),
       role: pick(profile && profile.role, (existing && existing.role) || ROLES.USER),
       createdAt: (existing && existing.createdAt) || now,
       updatedAt: now
@@ -182,7 +205,11 @@ window.Auth = (function () {
     );
   }
 
-  function login() {
+  function login(user) {
+    /* In caso di login server-backed salviamo anche il profilo
+       (l'account dell'anagrafica) come sessione locale. */
+    var profile = user || getUser();
+    if (profile) saveUser(profile);
     return writeRaw(STORAGE_KEYS.session, "true");
   }
 
@@ -211,7 +238,14 @@ window.Auth = (function () {
   }
 
   function isAdmin() {
-    return getRole() === ROLES.ADMIN;
+    var r = getRole();
+    return r === ROLES.ADMIN || r === ROLES.SUPER_ADMIN;
+  }
+
+  /* Super Admin: livello piu alto, non toccato dalle restrizioni
+     future pensate per gli admin. E sempre considerato admin. */
+  function isSuperAdmin() {
+    return getRole() === ROLES.SUPER_ADMIN;
   }
 
   function setRole(role) {
@@ -248,6 +282,20 @@ window.Auth = (function () {
     return (user.firstName + " " + user.lastName).trim();
   }
 
+  /* Debug: modalita di sviluppo (invito, cambio ruolo manuale).
+   * In produzione il flusso d'ingresso e il login server-backed. */
+  function isDebug() {
+    var cfg = window.APP_CONFIG || {};
+    return cfg.debug === true;
+  }
+
+  /* True se l'utente ha gia completato l'onboarding (strumenti).
+   * La divisa e facoltativa: basta almeno uno strumento. */
+  function hasCompletedOnboarding(user) {
+    var u = user || getUser();
+    return !!(u && Array.isArray(u.instruments) && u.instruments.length > 0);
+  }
+
   function migrate() {
     var user = getUser();
 
@@ -268,6 +316,9 @@ window.Auth = (function () {
     ROLES: ROLES,
     SCHEMA_VERSION: SCHEMA_VERSION,
     INSTRUMENT_GROUPS: INSTRUMENT_GROUPS,
+    UNIFORM_ITEMS: UNIFORM_ITEMS,
+    SIZES: SIZES,
+    uniformLabel: uniformLabel,
     getUser: getUser,
     hasProfile: hasProfile,
     saveUser: saveUser,
@@ -276,6 +327,7 @@ window.Auth = (function () {
     getRole: getRole,
     getUserId: getUserId,
     isAdmin: isAdmin,
+    isSuperAdmin: isSuperAdmin,
     setRole: setRole,
     setNotificationPreference: setNotificationPreference,
     getNotificationPreference: getNotificationPreference,
@@ -286,6 +338,8 @@ window.Auth = (function () {
     isLoggedIn: isLoggedIn,
     getAllInstruments: getAllInstruments,
     fullName: fullName,
-    migrate: migrate
+    migrate: migrate,
+    isDebug: isDebug,
+    hasCompletedOnboarding: hasCompletedOnboarding
   };
 })();

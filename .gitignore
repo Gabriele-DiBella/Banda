@@ -1,1 +1,16 @@
+# Deploy / runtime
+node_modules/
+functions/node_modules/
+functions/.env
+.env
+firebase-debug.log
+firebase.json
+.firebase/
+functions/lib/
+
+# Secrets e locali
+*.local
+*.key
+
+# Sviluppo
 .clinerules

@@ -16,7 +16,9 @@ window.Events = (function () {
     pane: "list",
     currentId: null,
     formMode: "create",
-    editingId: null
+    editingId: null,
+    formDateIso: "",
+    formTime: ""
   };
 
   var el = {};
@@ -45,13 +47,16 @@ window.Events = (function () {
     el.formSave = UI.byId("event-form-save");
     el.title = UI.byId("event-title");
     el.date = UI.byId("event-date");
+    el.dateText = UI.byId("event-date-text");
     el.time = UI.byId("event-time");
+    el.timeText = UI.byId("event-time-text");
     el.location = UI.byId("event-location");
     el.setlist = UI.byId("event-setlist");
     el.notes = UI.byId("event-notes");
     el.homeList = UI.byId("home-events");
     el.homeEmpty = UI.byId("home-events-empty");
     el.homeBadge = UI.byId("home-events-badge");
+    el.homePanel = UI.byId("home-events-panel");
   }
 
   function bind() {
@@ -81,7 +86,7 @@ window.Events = (function () {
       });
     }
 
-    ["event-title", "event-date", "event-time"].forEach(function (id) {
+    ["event-title"].forEach(function (id) {
       var node = UI.byId(id);
       if (node) {
         node.addEventListener("input", function () {
@@ -89,6 +94,37 @@ window.Events = (function () {
         });
       }
     });
+
+    /* Data: apre il calendario customizzato (dd/mm/yyyy). */
+    if (el.date && window.Pickers) {
+      el.date.addEventListener("click", function () {
+        UI.clearFieldError("event-date");
+        Pickers.openDate(function (iso) {
+          state.formDateIso = iso || "";
+          updateDateDisplay();
+          UI.clearFieldError("event-date");
+        }, state.formDateIso);
+      });
+    }
+
+    /* Ora: apre il selettore 24h. */
+    if (el.time && window.Pickers) {
+      el.time.addEventListener("click", function () {
+        UI.clearFieldError("event-time");
+        Pickers.openTime(function (value) {
+          state.formTime = value || "";
+          updateTimeDisplay();
+          UI.clearFieldError("event-time");
+        }, state.formTime);
+      });
+    }
+
+    /* Clic su qualsiasi punto della sezione "Prossimi eventi" in Home. */
+    if (el.homePanel) {
+      el.homePanel.addEventListener("click", function () {
+        if (window.App && App.setActiveView) App.setActiveView("events");
+      });
+    }
   }
 
   function notifyDataChanged() {
@@ -264,33 +300,30 @@ window.Events = (function () {
     UI.clear(el.homeList);
 
     var next = upcoming();
-    var top = next.slice(0, 3);
+    var first = next[0];
 
+    /* Contatore: tutti gli eventi in programma. */
     if (el.homeBadge) el.homeBadge.textContent = String(next.length);
-    if (el.homeEmpty) el.homeEmpty.hidden = top.length > 0;
+    if (el.homeEmpty) el.homeEmpty.hidden = Boolean(first);
 
-    top.forEach(function (event) {
-      var row = UI.create("button", "event-row");
-      row.type = "button";
+    /* Solo il primo evento in programma. Il clic sull'intera sezione
+       e gestito al livello del pannello (punta alla tab Eventi). */
+    if (first) {
+      var row = UI.create("div", "event-row event-row--preview");
 
       var text = UI.create("div", "event-row__text");
-      text.appendChild(UI.create("p", "event-row__title", event.title || "Evento"));
+      text.appendChild(UI.create("p", "event-row__title", first.title || "Evento"));
 
-      var meta = Format.formatEventDate(event.date);
-      if (event.time) meta += " - " + event.time;
-      if (event.location) meta += " - " + event.location;
+      var meta = Format.formatEventDate(first.date);
+      if (first.time) meta += " - " + first.time;
+      if (first.location) meta += " - " + first.location;
       text.appendChild(UI.create("p", "event-row__meta", meta));
 
       row.appendChild(text);
-      row.appendChild(Format.buildStatusBadge(localPresence(event.id)));
-
-      row.addEventListener("click", function () {
-        if (window.App && App.setActiveView) App.setActiveView("events");
-        openDetail(event.id);
-      });
+      row.appendChild(Format.buildStatusBadge(localPresence(first.id)));
 
       el.homeList.appendChild(row);
-    });
+    }
   }
 
   /* ----------------------------------------------------------
@@ -512,11 +545,13 @@ window.Events = (function () {
     }
 
     el.title.value = event ? event.title || "" : "";
-    el.date.value = event ? event.date || "" : "";
-    el.time.value = event ? event.time || "" : "";
+    state.formDateIso = event ? event.date || "" : "";
+    state.formTime = event ? event.time || "" : "";
     el.location.value = event ? event.location || "" : "";
     el.setlist.value = event ? event.setlist || "" : "";
     el.notes.value = event ? event.notes || "" : "";
+    updateDateDisplay();
+    updateTimeDisplay();
 
     setPane("form");
   }
@@ -533,10 +568,34 @@ window.Events = (function () {
     return value;
   }
 
+  /* Mostra la data scelta in formato dd/mm/yyyy nel campo. */
+  function updateDateDisplay() {
+    if (!el.dateText) return;
+    var text = fmtDateInput(state.formDateIso);
+    el.dateText.textContent = text || "Scegli la data";
+    if (el.date) el.date.classList.toggle("picker-field--set", Boolean(text));
+  }
+
+  /* Mostra l'ora scelta (HH:MM, formato 24h) nel campo. */
+  function updateTimeDisplay() {
+    if (!el.timeText) return;
+    el.timeText.textContent = state.formTime || "Scegli l'ora";
+    if (el.time) el.time.classList.toggle("picker-field--set", Boolean(state.formTime));
+  }
+
+  /* Converte yyyy-mm-dd in dd/mm/yyyy per la visualizzazione. */
+  function fmtDateInput(iso) {
+    var parts = Format.parseDateParts(iso);
+    if (!parts) return "";
+    var d = parts.d < 10 ? "0" + parts.d : "" + parts.d;
+    var m = parts.m + 1 < 10 ? "0" + (parts.m + 1) : "" + (parts.m + 1);
+    return d + "/" + m + "/" + parts.y;
+  }
+
   function submitForm() {
     var title = validateTitle();
-    var date = (el.date.value || "").trim();
-    var time = (el.time.value || "").trim();
+    var date = (state.formDateIso || "").trim();
+    var time = (state.formTime || "").trim();
 
     if (!title) return;
 
@@ -582,6 +641,8 @@ window.Events = (function () {
           UI.setButtonLoading(el.formSave, false);
 
           if (isEdit) {
+            /* Anche la modifica di un evento genera un avviso. */
+            notifyChangedEvent(saved);
             openDetail(saved.id);
           } else {
             setPane("list");
@@ -643,6 +704,28 @@ window.Events = (function () {
     });
   }
 
+  /* Avviso per la modifica dei dati di un evento (date, luogo, scaletta). */
+  function notifyChangedEvent(event) {
+    var body = "Dati aggiornati: " + Format.formatEventDateTime(event);
+    if (event.location) body += " - " + event.location;
+
+    PushManager.showLocalNotification({
+      title: event.title || "Evento aggiornato",
+      body: body,
+      tag: event.id,
+      data: { url: "./index.html?view=events" }
+    }).then(function (shown) {
+      if (!shown) UI.toast("Notifiche non attive su questo dispositivo.", "info");
+    });
+  }
+
+  /* Apre il form di creazione evento. Usato sia dalla sezione Eventi
+     sia dal pulsante "Aggiungi evento" della Home (amministratore). */
+  function openNew() {
+    if (!Auth.isAdmin()) return;
+    openForm("create", null);
+  }
+
   return {
     init: init,
     onViewEnter: onViewEnter,
@@ -650,6 +733,7 @@ window.Events = (function () {
     refresh: refresh,
     renderHome: renderHome,
     openDetail: openDetail,
+    openNew: openNew,
     all: all,
     upcoming: upcoming,
     countsFor: countsFor

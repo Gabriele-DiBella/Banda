@@ -42,15 +42,47 @@ login: il profilo dell'utente viene salvato localmente sul dispositivo.
 └── README.md
 ```
 
+## Sorgente dati (backend) e configurazione
+
+Tutta la logica passa dal facade `window.API` (`js/api.js`), che in automatico
+sceglie il **driver attivo**. La struttura e progettata per essere
+intercambiabile:
+
+- **`js/backend/mock.js`** — driver locale su `localStorage`. Nessuna
+  configurazione richiesta; e il default quando Firebase non e compilato.
+- **`js/backend/firestore.js`** — driver su **Firebase Firestore** (dati).
+- **`js/backend/drive.js`** — provider **Google Drive** per i file (PDF
+  spartiti), usato dal driver Firestore.
+
+La selezione avviene in `js/config.js`:
+
+```js
+window.APP_CONFIG = {
+  backend: "auto",   // "auto" | "mock" | "firebase"
+  debug: true,       // sviluppo locale / ?debug=1
+  firebase: { /* apiKey, projectId ... da compilare */ },
+  drive:   { /* clientId, apiKey, rootFolderId ... da compilare */ }
+};
+```
+
+Con `backend: "auto"`, Firebase viene usato appena sono compilati `apiKey` e
+`projectId`; altrimenti si ricade sul mock. Con `backend: "firebase"`
+l'installazione richiede una configurazione valida.
+
 ## Flusso applicativo
 
 1. Splash screen.
-2. Lettura del profilo da `localStorage`.
-   - Se assente: onboarding (nome, cognome, selezione strumenti).
-   - Se presente: si passa direttamente al punto 3.
+2. Ingresso:
+   - **Produzione** (non debug): schermata di **login** con Nome, Cognome ed
+     Email gia registrate dall'amministratore. Se il primo accesso non e
+     stato ancora completato, l'utente compila solo strumenti e divisa.
+   - **Debug** (localhost / `?debug=1`): il vecchio flusso tramite codice
+     d'invito e restano attivi i dati dimostrativi e il cambio ruolo manuale.
 3. Gate notifiche bloccante.
 4. Dashboard principale con navigazione a schede (Home, Eventi, Spartiti,
-   Presenze solo per gli admin, Profilo).
+   Divisa, Profilo; Presenze e Utenti solo per gli admin).
+   - **Utenti** (admin): elenco dell'anagrafica dal database, stato del
+     "primo accesso", modifica dei dati e aggiunta di nuovi utenti.
 
 ## Dati salvati su `localStorage`
 
@@ -67,16 +99,17 @@ login: il profilo dell'utente viene salvato localmente sul dispositivo.
 | `banda.demoMode` | `"true"` / `"false"`: dati dimostrativi del roster |
 | `banda.notifications` | `"true"` / `"false"` |
 | `banda.schemaVersion` | Versione dello schema dati |
+| `banda.users` | Anagrafica utenti del driver mock: `{ id, firstName, lastName, email, instruments[], uniform[], role, firstLoginDone, createdAt, updatedAt }` |
 
 ## Ruoli
 
 - `user` (Membro): uso base dell'app.
-- `admin` (Amministratore): gestione eventi, presenze e spartiti.
+- `admin` (Amministratore): gestione eventi, presenze, spartiti e utenti.
 
-Il ruolo e gia presente nel profilo locale (`Auth.isAdmin()`), verra assegnato
-lato backend nelle fasi successive. Nel frattempo il selettore "Ruolo" nella
-sezione Profilo permette di passare da Membro ad Amministratore per provare le
-funzioni di gestione eventi.
+In **produzione** il ruolo e assegnato solo dagli amministratori tramite la
+pagina "Utenti" (dato salvato nel database); il selettore manuale nella
+sezione Profilo compare **solo in debug**. In debug il mock permette comunque
+il passaggio da Membro ad Amministratore per provare le viste di gestione.
 
 ## Sezione Eventi (Fase 3)
 
@@ -235,6 +268,29 @@ possono chiamarsi uguali).
 Raccomandazione: **A**. Integrazione minimale: due adapter (`js/auth.js` e
 `js/api.js`) piu una funzione server per l'invio push.
 
+## Backend: setup Firebase + Google Drive
+
+1. **Progetto Firebase** (Console > Crea progetto). Abilita **Firestore** e
+   copia le credenziali in `js/config.js` (`firebase.apiKey`, `authDomain`,
+   `projectId`, `storageBucket`, `messagingSenderId`, `appId`).
+2. **Collection**: l'app crea e usa `users`, `events`, `presences`,
+   `exchange_requests`, `folders`, `scores`, `push_subscriptions`.
+3. **OAuth Drive** (Console Google Cloud > API e servizi): abilita la **Drive
+   API**, crea un **Client ID web** e una **API key**; crea una cartella Drive
+   dedicata (es. "Banda - Spartiti") e condividila. Copia `clientId`,
+   `apiKey` e `rootFolderId` in `js/config.js` (`drive`).
+4. Con `backend: "auto"` l'app usa Firebase appena compili `apiKey` +
+   `projectId`, e sposta i PDF su Drive quando compili anche il blocco
+   `drive`.
+
+> **Nota sicurezza**: il login (Nome/Cognome/Email) e un riconoscimento
+> d'identita e NON sostituisce un vero sistema di autenticazione. Per
+> un'app in produzione si consiglia di spostare il controllo identita in una
+> **Cloud Function** autenticata (o usare Firebase Auth) e di proteggere le
+> collection con le **regole di sicurezza Firestore** (lettura/scrittura
+> limitata a membri autenticati, scrittura eventi/presenze utenti solo per
+> l'admin).
+
 ## Come avviare in locale
 
 Il Service Worker richiede `http`/`https` (non funziona con `file://`).
@@ -291,6 +347,28 @@ la procedura manuale (menu del browser su Android/desktop, Condividi su iOS).
   per testi e icone su fondo scuro, dove il blu base non avrebbe contrasto
   sufficiente.
 - Rispetto di `prefers-reduced-motion`.
+
+## Go live in produzione (Firebase + Drive + GitHub Pages)
+
+Rispetto alle "Scelte tecnologiche" sopra, in questo repository l'integrazione e
+stata implementata su **Firebase (Firestore) per i dati** e **Google Drive per i
+file**. Passi per il rilascio:
+
+1. **Firebase**: crea il progetto e compila `js/config.js` (`firebase.*`).
+2. **Firestore**: abilita Firestore e carica `firestore.rules`.
+3. **Admin SDK / Cloud Functions**: in `functions/` abilita Firebase Functions,
+   imposta la chiave VAPID e fai `firebase deploy --only functions` (vedi
+   intestazione di `functions/index.js`).
+4. **Drive**: abilita la Drive API, crea OAuth Client ID web + API key e una
+   cartella condivisa; compila `drive.*` in `js/config.js`.
+5. **Hosting statico**: pubblica la PWA su un hosting HTTPS (vedi sotto).
+
+Hosting consigliato: **Cloudflare Pages** (free, velocissimo, HTTPS automatico,
+nessun limite pratico) oppure **Netlify**. **GitHub Pages** e altrettanto valida
+e gratuita e funziona bene (tutti i percorsi sono relativi), con la precisazione
+che il sito viene servito su un sottopercorso `/<repo>/` ed e senza limiti per le
+PWA. Il push e i login NON dipendono dall'hosting: passano dalle Cloud Functions
+Firebase, quindi qualsiasi hosting statico va bene.
 
 ## Prossimi passi
 

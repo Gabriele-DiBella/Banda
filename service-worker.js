@@ -11,22 +11,29 @@
 /* Configurazione push condivisa con la pagina. */
 importScripts("./js/push-config.js");
 
-const CACHE_VERSION = "banda-v6";
+const CACHE_VERSION = "banda-v9";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./manifest.json",
   "./css/style.css",
   "./css/components.css",
+  "./js/config.js",
   "./js/ui.js",
   "./js/format.js",
   "./js/auth.js",
   "./js/api.js",
+  "./js/backend/drive.js",
+  "./js/backend/mock.js",
+  "./js/backend/firestore.js",
   "./js/push-config.js",
   "./js/push-notifications.js",
   "./js/events.js",
   "./js/attendance.js",
+  "./js/pickers.js",
   "./js/scores.js",
+  "./js/exchanges.js",
+  "./js/users.js",
   "./js/app.js",
   "./assets/icons/icon-192.png",
   "./assets/icons/icon-512.png"

@@ -18,6 +18,7 @@ window.Scores = (function () {
     folders: [],
     files: [],
     currentId: null,
+    selectedInstrument: null,
     creating: false,
     renaming: null /* { type: "folder" | "file", id } */
   };
@@ -43,6 +44,8 @@ window.Scores = (function () {
     el.empty = UI.byId("scores-empty");
     el.emptyTitle = UI.byId("scores-empty-title");
     el.emptyText = UI.byId("scores-empty-text");
+    el.instrumentRoot = UI.byId("scores-instrument-root");
+    el.instrumentFilter = UI.byId("scores-instrument-filter");
   }
 
   function bind() {
@@ -73,6 +76,43 @@ window.Scores = (function () {
         state.folders = results[0] || [];
         state.files = (results[1] && results[1].files) || [];
         state.loaded = true;
+
+        /* Selettore strumento customizzato: i soli strumenti del profilo
+           utente piu l'opzione "Tutti". */
+        if (el.instrumentRoot) {
+          var user = window.Auth && window.Auth.getUser ? window.Auth.getUser() : null;
+          var userInstruments = (user && user.instruments) || [];
+
+          var dropdownOptions = [{
+            value: "",
+            label: userInstruments.length > 0 ? "Tutti" : "Nessuno strumento"
+          }];
+          userInstruments.forEach(function (inst) {
+            dropdownOptions.push({ value: inst, label: inst });
+          });
+
+          if (
+            state.selectedInstrument &&
+            userInstruments.indexOf(state.selectedInstrument) === -1
+          ) {
+            state.selectedInstrument = null;
+          }
+
+          state.instrumentDropdown = UI.buildDropdown(
+            el.instrumentRoot,
+            dropdownOptions,
+            state.selectedInstrument,
+            function (value) {
+              state.selectedInstrument = value || null;
+              render();
+            }
+          );
+
+          if (el.instrumentFilter) {
+            el.instrumentFilter.hidden = userInstruments.length === 0;
+          }
+        }
+
         if (opts.showLoader) UI.hideLoader();
         render();
         return state;
@@ -122,9 +162,32 @@ window.Scores = (function () {
     return null;
   }
 
+  /* Strumenti attivi per il filtro: la selezione specifica del menu
+   * se presente, oppure tutti gli strumenti del profilo. L'admin senza
+   * una selezione specifica vede tutto l'archivio per poterlo gestire. */
+  function activeInstruments() {
+    if (state.selectedInstrument) return [state.selectedInstrument];
+    if (Auth.isAdmin()) return null; /* nessun filtro */
+    var user = window.Auth && window.Auth.getUser ? window.Auth.getUser() : null;
+    return (user && user.instruments) ? user.instruments.slice() : [];
+  }
+
+  /* True se un file/cartella puo essere mostrato all'utente in base ai tags. */
+  function itemVisible(item) {
+    var active = activeInstruments();
+    if (active === null) return true; /* admin senza selezione: tutto */
+    if (active.length === 0) return true; /* utente senza strumenti: tutto */
+    var tags = Array.isArray(item.instruments) ? item.instruments : [];
+    if (tags.length === 0) return false; /* contenuto non taggato per i non-admin */
+    return active.some(function (inst) {
+      return tags.indexOf(inst) !== -1;
+    });
+  }
+
   function childFolders() {
     return state.folders.filter(function (folder) {
-      return (folder.parentId || null) === state.currentId;
+      if ((folder.parentId || null) !== state.currentId) return false;
+      return itemVisible(folder);
     });
   }
 
@@ -366,18 +429,21 @@ window.Scores = (function () {
     if (!el.files) return;
     UI.clear(el.files);
 
-    state.files.forEach(function (file) {
+    var files = state.files.filter(itemVisible);
+
+    files.forEach(function (file) {
       el.files.appendChild(buildFileRow(file));
     });
 
-    el.files.hidden = state.files.length === 0;
+    el.files.hidden = files.length === 0;
   }
 
   function renderEmpty() {
     if (!el.empty) return;
 
     var hasFolders = childFolders().length > 0;
-    el.empty.hidden = hasFolders || state.files.length > 0;
+    var hasVisibleFiles = state.files.filter(itemVisible).length > 0;
+    el.empty.hidden = hasFolders || hasVisibleFiles;
 
     if (el.emptyTitle) {
       el.emptyTitle.textContent = state.currentId ? "Cartella vuota" : "Archivio vuoto";
@@ -426,6 +492,71 @@ window.Scores = (function () {
     });
     if (duplicate) return { error: "Esiste già un file con questo nome." };
     return { name: full };
+  }
+
+  /* Modale di selezione tags (strumenti) prima di creare/caricare.
+   * Risolve con l'elenco selezionato, oppure con null se annullato. */
+  function promptTags(opts) {
+    var modal = UI.byId("tag-modal");
+    if (!modal || !Auth.isAdmin()) return Promise.resolve(null);
+
+    var titleEl = UI.byId("tag-modal-title");
+    var textEl = UI.byId("tag-modal-text");
+    var chipsEl = UI.byId("tag-modal-instruments");
+    var cancelBtn = UI.byId("tag-modal-cancel");
+    var confirmBtn = UI.byId("tag-modal-confirm");
+    var backdrop = modal.querySelector(".modal__backdrop");
+
+    if (titleEl) titleEl.textContent = (opts && opts.title) || "Tag";
+    if (textEl) {
+      textEl.textContent =
+        (opts && opts.text) ||
+        "Seleziona gli strumenti a cui e destinato questo contenuto.";
+    }
+
+    var selection = ((opts && opts.seed) || []).slice();
+    if (chipsEl) {
+      UI.renderInstruments(chipsEl, Auth.INSTRUMENT_GROUPS, selection, function (name, isSelected) {
+        var i = selection.indexOf(name);
+        if (isSelected && i === -1) selection.push(name);
+        else if (!isSelected && i !== -1) selection.splice(i, 1);
+      });
+    }
+
+    modal.hidden = false;
+
+    return new Promise(function (resolve) {
+      function cleanup(result) {
+        modal.hidden = true;
+        if (cancelBtn) cancelBtn.removeEventListener("click", onCancel);
+        if (confirmBtn) confirmBtn.removeEventListener("click", onConfirm);
+        if (backdrop) backdrop.removeEventListener("click", onCancel);
+        modal.removeEventListener("keydown", onKey);
+        resolve(result);
+      }
+
+      function onCancel() {
+        cleanup(null);
+      }
+
+      function onConfirm() {
+        if (selection.length === 0) {
+          if (textEl) textEl.textContent = "Seleziona almeno uno strumento per continuare.";
+          return;
+        }
+        cleanup(selection.slice());
+      }
+
+      function onKey(event) {
+        if (event.key === "Escape") cleanup(null);
+      }
+
+      if (cancelBtn) cancelBtn.addEventListener("click", onCancel);
+      if (confirmBtn) confirmBtn.addEventListener("click", onConfirm);
+      if (backdrop) backdrop.addEventListener("click", onCancel);
+      modal.addEventListener("keydown", onKey);
+      if (confirmBtn) confirmBtn.focus();
+    });
   }
 
   function startCreate() {
@@ -505,22 +636,33 @@ window.Scores = (function () {
     var save = UI.byId("scores-folder-save");
     UI.setButtonLoading(save, true);
 
-    API.createFolder({ name: check.name, parentId: state.currentId })
-      .then(function (saved) {
+    /* Prima di creare la cartella, chiedi le tag (strumenti) a cui e destinata. */
+    promptTags({
+      title: "Tag della cartella",
+      text: "Seleziona gli strumenti a cui e destinata questa cartella."
+    }).then(function (tags) {
+      if (tags === null) {
         UI.setButtonLoading(save, false);
-        if (!saved) {
-          UI.toast("Cartella non creata: spazio insufficiente.", "error");
-          return null;
-        }
+        return;
+      }
 
-        state.creating = false;
-        UI.toast("Cartella creata.", "success");
-        return load({});
-      })
-      .catch(function () {
-        UI.setButtonLoading(save, false);
-        UI.toast("Cartella non creata.", "error");
-      });
+      return API.createFolder({ name: check.name, parentId: state.currentId, instruments: tags })
+        .then(function (saved) {
+          UI.setButtonLoading(save, false);
+          if (!saved) {
+            UI.toast("Cartella non creata: spazio insufficiente.", "error");
+            return null;
+          }
+
+          state.creating = false;
+          UI.toast("Cartella creata.", "success");
+          return load({});
+        })
+        .catch(function () {
+          UI.setButtonLoading(save, false);
+          UI.toast("Cartella non creata.", "error");
+        });
+    });
   }
 
   function startRename(type, id) {
@@ -669,32 +811,41 @@ window.Scores = (function () {
       return;
     }
 
-    UI.showLoader("Caricamento PDF");
+    /* Prima di caricare davvero il PDF, chiedi le tag (strumenti). */
+    promptTags({
+      title: "Tag del PDF",
+      text: "Seleziona gli strumenti a cui e destinato questo spartito."
+    }).then(function (tags) {
+      if (tags === null) return;
 
-    readFileAsDataUrl(file)
-      .then(function (content) {
-        return API.createScore({
-          folderId: state.currentId,
-          name: file.name,
-          size: file.size,
-          mime: "application/pdf",
-          content: content
+      UI.showLoader("Caricamento PDF");
+
+      readFileAsDataUrl(file)
+        .then(function (content) {
+          return API.createScore({
+            folderId: state.currentId,
+            name: file.name,
+            instruments: tags,
+            size: file.size,
+            mime: "application/pdf",
+            content: content
+          });
+        })
+        .then(function (saved) {
+          UI.hideLoader();
+          if (!saved) {
+            UI.toast("Caricamento non riuscito: spazio insufficiente.", "error");
+            return null;
+          }
+
+          UI.toast("PDF caricato.", "success");
+          return load({});
+        })
+        .catch(function () {
+          UI.hideLoader();
+          UI.toast("Caricamento non riuscito.", "error");
         });
-      })
-      .then(function (saved) {
-        UI.hideLoader();
-        if (!saved) {
-          UI.toast("Caricamento non riuscito: spazio insufficiente.", "error");
-          return null;
-        }
-
-        UI.toast("PDF caricato.", "success");
-        return load({});
-      })
-      .catch(function () {
-        UI.hideLoader();
-        UI.toast("Caricamento non riuscito.", "error");
-      });
+    });
   }
 
   function confirmDeleteFolder(folder) {
@@ -787,36 +938,6 @@ window.Scores = (function () {
     }
   }
 
-  /* Apre il PDF in una pagina con il nome del file come titolo della
-   * scheda (il titolo di un blob/data URL sarebbe "Untitled"). */
-  function renderPdfPage(win, objectUrl, name) {
-    try {
-      var doc = win.document;
-      if (!doc || !doc.head || !doc.body) throw new Error("finestra non pronta");
-
-      doc.title = name;
-
-      var style = doc.createElement("style");
-      style.textContent =
-        "html,body{margin:0;width:100%;height:100%;background:#525659}" +
-        "embed{display:block;width:100%;height:100%;border:0}";
-
-      var embed = doc.createElement("embed");
-      embed.setAttribute("src", objectUrl);
-      embed.setAttribute("type", "application/pdf");
-
-      doc.head.appendChild(style);
-      doc.body.appendChild(embed);
-    } catch (e) {
-      /* Fallback: navigazione diretta all'oggetto. */
-      try {
-        win.location = objectUrl;
-      } catch (e2) {
-        /* Nessuna azione possibile. */
-      }
-    }
-  }
-
   function openFile(file) {
     UI.showLoader("Apertura PDF");
 
@@ -831,16 +952,17 @@ window.Scores = (function () {
         var name = file.name || "spartito.pdf";
         if (!/\.pdf$/i.test(name)) name += ".pdf";
 
-        /* I data: URL non possono essere aperti in una nuova scheda
-         * (navigazioni top-frame bloccate da Chrome e Firefox): si
-         * converte in Blob e si apre una pagina che incastona il PDF. */
+        /* I data: URL non vengono aperti come navigazione top-frame su
+         * mobile (risulterebbero vuoti e l'indirizzo resterebbe
+         * "about:blank"): si converte il PDF in un Blob e si apre il suo
+         * object URL (blob:...), che i viewer PDF riconoscono. */
         var target = content;
         var objectUrl = null;
         if (content.indexOf("data:") === 0) {
           var blob = dataUrlToBlob(content);
           if (blob && window.URL && URL.createObjectURL) {
             objectUrl = URL.createObjectURL(blob);
-            target = "about:blank";
+            target = objectUrl;
           }
         }
 
@@ -851,15 +973,9 @@ window.Scores = (function () {
           return;
         }
 
+        /* L'URL viene rilasciato dopo l'avvio del caricamento: la scheda
+         * resta valida, ogni nuova apertura genera un nuovo Blob. */
         if (objectUrl) {
-          if (win.document) {
-            renderPdfPage(win, objectUrl, name);
-          } else {
-            win.location = objectUrl;
-          }
-          /* L'URL viene rilasciato dopo l'avvio del caricamento: la
-           * scheda resta valida, ogni nuova apertura genera un nuovo
-           * Blob. */
           setTimeout(function () {
             try {
               URL.revokeObjectURL(objectUrl);
