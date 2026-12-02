@@ -19,6 +19,8 @@ window.API = (function () {
   var METHODS = [
     "sendLoginLink",
     "completeLoginLink",
+    "signInWithPassword",
+    "createAuthUser",
     "getAuthUser",
     "isEmailLink",
     "signOut",

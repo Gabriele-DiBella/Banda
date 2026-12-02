@@ -92,8 +92,7 @@
         </div>
         <h1 class="gate__title">Accedi</h1>
         <p class="gate__text">
-          Inserisci la tua email (quella che l'amministratore ha registrato
-          per te). Ti invieremo un link di accesso: un clic e sei dentro.
+          Inserisci l'email e la password che l'amministratore ti ha fornito.
           Al primo accesso completa il profilo di strumenti e divisa.
         </p>
 
@@ -105,14 +104,21 @@
                    placeholder="Es. marco.rossi@email.it" maxlength="80" required />
             <p class="field__error" data-error-for="login-email"></p>
           </div>
+          <div class="field">
+            <label class="field__label" for="login-password">Password</label>
+            <input class="field__input" id="login-password" name="password"
+                   type="password" autocomplete="current-password"
+                   placeholder="La tua password" maxlength="128" required />
+            <p class="field__error" data-error-for="login-password"></p>
+          </div>
 
           <button class="btn btn--primary btn--block" type="submit" id="login-continue">
-            Invia link di accesso
+            Accedi
           </button>
         </form>
 
         <p class="gate__hint" id="login-hint" hidden>
-          Ti abbiamo inviato un link di accesso via email. Apri il messaggio e clicca sul link per entrare.
+          Se dimentichi la password, chiedi all'amministratore di reimpostarla.
         </p>
       </div>
     </section>
@@ -810,6 +816,13 @@
           <label class="field__label" for="user-email">Email</label>
           <input class="field__input" id="user-email" type="email" autocomplete="off" maxlength="80" required />
           <p class="field__error" data-error-for="user-email"></p>
+        </div>
+        <div class="field">
+          <label class="field__label" for="user-password">Password di accesso
+            <span class="field__hint">(assegna una password per permettere l'accesso al membro)</span>
+          </label>
+          <input class="field__input" id="user-password" type="password" autocomplete="new-password" maxlength="128" />
+          <p class="field__error" data-error-for="user-password"></p>
         </div>
         <div class="field">
           <span class="field__label">Ruolo</span>

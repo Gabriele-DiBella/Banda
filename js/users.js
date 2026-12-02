@@ -33,6 +33,7 @@ window.Users = (function () {
     el.first = UI.byId("user-first");
     el.last = UI.byId("user-last");
     el.email = UI.byId("user-email");
+    el.password = UI.byId("user-password");
     el.role = UI.byId("user-role");
     el.saveBtn = UI.byId("user-form-save");
     el.firstLoginNote = UI.byId("user-first-login-note");
@@ -182,11 +183,12 @@ window.Users = (function () {
     if (el.first) el.first.value = editing ? (user.firstName || "") : "";
     if (el.last) el.last.value = editing ? (user.lastName || "") : "";
     if (el.email) el.email.value = editing ? (user.email || "") : "";
+    if (el.password) el.password.value = "";
     if (el.role) el.role.value = editing
       ? (user.role === "superAdmin" ? "superAdmin" : user.role === "admin" ? "admin" : "user")
       : "user";
 
-    ["user-first", "user-last", "user-email"].forEach(function (id) {
+    ["user-first", "user-last", "user-email", "user-password"].forEach(function (id) {
       UI.clearFieldError(id);
     });
 
@@ -244,15 +246,24 @@ window.Users = (function () {
       load({});
     }
 
-    if (state.editingId) {
-      API.updateUser(state.editingId, { firstName: firstName, lastName: lastName, email: email, role: role })
-        .then(function (u) { done(!!u, "Utente aggiornato."); })
-        .catch(function () { done(false, "", "Aggiornamento non riuscito."); });
-    } else {
-      API.createUser({ firstName: firstName, lastName: lastName, email: email, role: role })
+    var password = String((el.password && el.password.value) || "");
+
+    /* In modifica, se è stata assegnata una password crea/aggiorna l'account
+       Firebase Auth. In creazione, createUser se ne occupa già via payload.password. */
+    var ensureAuth = (state.editingId && password)
+      ? API.createAuthUser(email, password).then(function () { return true; })
+      : Promise.resolve(true);
+
+    ensureAuth.then(function () {
+      if (state.editingId) {
+        return API.updateUser(state.editingId, { firstName: firstName, lastName: lastName, email: email, role: role })
+          .then(function (u) { done(!!u, "Utente aggiornato."); })
+          .catch(function () { done(false, "", "Aggiornamento non riuscito."); });
+      }
+      return API.createUser({ firstName: firstName, lastName: lastName, email: email, role: role, password: password })
         .then(function (u) { done(!!u, "Utente aggiunto."); })
         .catch(function () { done(false, "", "Creazione non riuscita."); });
-    }
+    });
   }
 
   function confirmDelete(user) {

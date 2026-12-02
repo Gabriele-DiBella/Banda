@@ -77,6 +77,7 @@ window.App = (function () {
     el.loginFirst = UI.byId("login-first");
     el.loginLast = UI.byId("login-last");
     el.loginEmail = UI.byId("login-email");
+    el.loginPassword = UI.byId("login-password");
     el.loginHint = UI.byId("login-hint");
 
     el.notifBanner = UI.byId("notif-banner");
@@ -133,19 +134,7 @@ window.App = (function () {
    * sessione Firebase Auth ripristinata, poi mostra la home o il login.
    * -------------------------------------------------------- */
   function startGate() {
-    /* Ritorno dal link inviato per email. */
-    if (API.isEmailLink()) {
-      API.completeLoginLink().then(function (user) {
-        if (!user) {
-          UI.setFieldError("login-email", "Email non presente nell'anagrafica.");
-          requireLogin();
-          return;
-        }
-        finishLogin(user);
-      });
-      return;
-    }
-
+    /* Ripristina la sessione Firebase Auth persistita (se presente). */
     API.getAuthUser().then(function (user) {
       if (user) {
         finishLogin(user);
@@ -469,6 +458,7 @@ window.App = (function () {
 
   function clearLoginErrors() {
     UI.clearFieldError("login-email");
+    UI.clearFieldError("login-password");
   }
 
   function submitLogin(event) {
@@ -477,21 +467,26 @@ window.App = (function () {
     if (el.loginHint) el.loginHint.hidden = true;
 
     var email = (el.loginEmail && el.loginEmail.value ? el.loginEmail.value : "").trim();
+    var password = (el.loginPassword && el.loginPassword.value ? el.loginPassword.value : "");
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
       UI.setFieldError("login-email", "Inserisci un'email valida.");
+      return;
+    }
+    if (!password) {
+      UI.setFieldError("login-password", "Inserisci la tua password.");
       return;
     }
 
     UI.setButtonLoading(el.loginForm ? UI.byId("login-continue") : null, true);
 
-    API.sendLoginLink(email).then(function (res) {
+    API.signInWithPassword(email, password).then(function (user) {
       UI.setButtonLoading(el.loginForm ? UI.byId("login-continue") : null, false);
-      if (res && res.ok) {
-        if (el.loginHint) el.loginHint.hidden = false;
+      if (user) {
+        finishLogin(user);
       } else {
         UI.setFieldError(
           "login-email",
-          "Impossibile inviare il link. Controlla l'email e riprova."
+          "Credenziali non valide o email non presente nell'anagrafica."
         );
       }
     });
@@ -501,7 +496,7 @@ window.App = (function () {
     if (el.loginForm) {
       el.loginForm.addEventListener("submit", submitLogin);
     }
-    ["login-email"].forEach(function (id) {
+    ["login-email", "login-password"].forEach(function (id) {
       var node = UI.byId(id);
       if (node) {
         node.addEventListener("input", function () {

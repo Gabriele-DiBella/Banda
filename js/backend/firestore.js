@@ -151,7 +151,16 @@ window.backendFirestore = (function () {
     };
     // Chiave del documento = email del membro (minuscola).
     var id = email;
-    return db().collection("users").doc(id).set(user).then(function () {
+    // Se l'admin fornisce una password, creiamo prima l'account Firebase Auth
+    // (email+password) così il membro può poi fare login diretto.
+    var password = String(source.password != null ? source.password : "");
+    var createAuth = (password === "")
+      ? Promise.resolve(true)
+      : createAuthUser(email, password);
+
+    return createAuth.then(function () {
+      return db().collection("users").doc(id).set(user);
+    }).then(function () {
       return Object.assign({ id: id }, user);
     });
   }
@@ -257,6 +266,32 @@ window.backendFirestore = (function () {
     var e = currentEmail();
     if (!e) return Promise.resolve(null);
     return fetchUserByEmail(e);
+  }
+
+  /* Login con email + password (sessione persistita da Firebase Auth,
+     niente email inviate, quindi niente quota quotidiana). */
+  function signInWithPassword(email, password) {
+    email = String(email || "").trim().toLowerCase();
+    if (!email || !password) return Promise.resolve(null);
+    return firebaseAuth().signInWithEmailAndPassword(email, password).then(function (cred) {
+      var e = (cred.user && cred.user.email || email).toLowerCase();
+      state.currentUserId = e;
+      return fetchUserByEmail(e);
+    }).catch(function () {
+      return null;
+    });
+  }
+
+  /* Crea l'account Firebase Auth (email+password) di un membro.
+     Usato dall'admin quando aggiunge un membro all'anagrafica. */
+  function createAuthUser(email, password) {
+    email = String(email || "").trim().toLowerCase();
+    if (!email || !password) return Promise.resolve(false);
+    return firebaseAuth().createUserWithEmailAndPassword(email, password).then(function () {
+      return true;
+    }).catch(function () {
+      return false;
+    });
   }
 
   function signOut() {
@@ -898,6 +933,8 @@ window.backendFirestore = (function () {
     isMock: function () { return false; },
     sendLoginLink: sendLoginLink,
     completeLoginLink: completeLoginLink,
+    signInWithPassword: signInWithPassword,
+    createAuthUser: createAuthUser,
     getAuthUser: getAuthUser,
     isEmailLink: isEmailLink,
     signOut: signOut,
