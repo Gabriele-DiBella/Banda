@@ -261,11 +261,34 @@ window.backendFirestore = (function () {
     });
   }
 
+  /* Sincronizza il ruolo del mittente in security_roles/{uid} (usato dalle
+     regole di sicurezza per autorizzare admin/own in modo affidabile via UID). */
+  function syncAuthRole() {
+    var u = firebaseAuth().currentUser;
+    if (!u || !u.uid) return Promise.resolve(false);
+    var email = String(u.email || "").trim().toLowerCase();
+    if (!email) return Promise.resolve(false);
+    return db().collection("users").doc(email).get()
+      .then(function (d) {
+        var src = d.exists ? d.data() : {};
+        var role = (src.role === "admin" || src.role === "superAdmin") ? src.role : "user";
+        return db().collection("security_roles").doc(u.uid).set({
+          email: email,
+          role: role,
+          updatedAt: nowIso()
+        }, { merge: true });
+      })
+      .then(function () { return true; })
+      .catch(function () { return false; });
+  }
+
   /* Utente corrente dall'anagrafica (se autenticato). */
   function getAuthUser() {
     var e = currentEmail();
     if (!e) return Promise.resolve(null);
-    return fetchUserByEmail(e);
+    return syncAuthRole().then(function () {
+      return fetchUserByEmail(e);
+    });
   }
 
   /* Login con email + password (sessione persistita da Firebase Auth,
@@ -276,7 +299,9 @@ window.backendFirestore = (function () {
     return firebaseAuth().signInWithEmailAndPassword(email, password).then(function (cred) {
       var e = (cred.user && cred.user.email || email).toLowerCase();
       state.currentUserId = e;
-      return fetchUserByEmail(e);
+      return syncAuthRole().then(function () {
+        return fetchUserByEmail(e);
+      });
     }).catch(function () {
       return null;
     });
@@ -306,8 +331,12 @@ window.backendFirestore = (function () {
   function restoreAuth() {
     return new Promise(function (resolve) {
       firebaseAuth().onAuthStateChanged(function (user) {
-        if (user && user.email) state.currentUserId = user.email.toLowerCase();
-        else state.currentUserId = null;
+        if (user && user.email) {
+          state.currentUserId = user.email.toLowerCase();
+          syncAuthRole();
+        } else {
+          state.currentUserId = null;
+        }
         resolve(!!user);
       });
     });
