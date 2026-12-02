@@ -1,8 +1,12 @@
-# TODO — Cose ancora da fare per la messa in produzione
+# TODO — Stato della messa in produzione
 
-> Stato al progetto attuale: l'app è funzionante in modalità *mock* (debug locale) e il
-> codice per **Firebase (dati) + Google Drive (file)** è già scritto e pronto. Rimangono
-> i passi configurativi **dal tuo lato** e alcune verifiche.
+> **Stato aggiornato (2026-12-02):** l'app è in produzione **gratuita** e funzionante.
+> Stack: GitHub Pages (hosting) + Firebase Auth (email+password) + Firestore + Google
+> Drive (file) + Cloudflare Worker/KV (notifiche push gratuite).
+> L'autenticazione è stata pivotata dall'originale flow *magic link / Cloud Functions*
+> a **email + password** (niente Cloud Functions, quindi niente piano a pagamento).
+> L'autorizzazione a Firestore è ancorata a **`request.auth.uid`** tramite la collection
+> `security_roles/{uid}` (affidabile) invece di `request.auth.token.email`.
 
 ## Legenda
 - ☐ = da fare
