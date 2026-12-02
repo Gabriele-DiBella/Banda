@@ -83,9 +83,23 @@ window.API = (function () {
     return driverName() === "firebase" ? window.backendFirestore : window.backendMock;
   }
 
+  /* Timeout: evita di restare bloccati sullo splash se l'SDK Firebase
+     o il ripristino della sessione non completano (rete lenta/bloccata).
+     Passato il limite, si prosegue e il gate di accesso decide cosa mostrare. */
+  function withTimeout(promise, ms) {
+    return Promise.race([
+      promise,
+      new Promise(function (_, reject) {
+        setTimeout(function () { reject(new Error("timeout")); }, ms || 12000);
+      })
+    ]);
+  }
+
   function ensureReady() {
     var d = driver();
-    if (d && typeof d.ready === "function") return d.ready();
+    if (d && typeof d.ready === "function") {
+      return withTimeout(d.ready(), 10000);
+    }
     return Promise.resolve();
   }
 

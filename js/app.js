@@ -133,17 +133,37 @@ window.App = (function () {
    * Avvio (produzione): gestisce il ritorno dal magic link e la
    * sessione Firebase Auth ripristinata, poi mostra la home o il login.
    * -------------------------------------------------------- */
+  /* Mostra il login (o l'accesso in debug) come fallback, senza restare
+     bloccati sullo splash in caso di errore o timeout della sessione. */
+  function failOpen() {
+    if (Auth.isDebug()) requireAccess();
+    else requireLogin();
+  }
+
   function startGate() {
-    /* Ripristina la sessione Firebase Auth persistita (se presente). */
+    var done = false;
+    var guard = window.setTimeout(function () {
+      if (done) return;
+      done = true;
+      failOpen();
+    }, 12000);
+
     API.getAuthUser().then(function (user) {
+      if (done) return;
+      done = true;
+      window.clearTimeout(guard);
       if (user) {
         finishLogin(user);
       } else if (Auth.isDebug()) {
-        /* Debug: vecchio accesso tramite codice d'invito. */
         requireAccess();
       } else {
         requireLogin();
       }
+    }, function () {
+      if (done) return;
+      done = true;
+      window.clearTimeout(guard);
+      failOpen();
     });
   }
 
