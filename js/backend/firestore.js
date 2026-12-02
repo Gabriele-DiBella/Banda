@@ -121,8 +121,20 @@ window.backendFirestore = (function () {
    * Utenti (anagrafica + login)
    * -------------------------------------------------------- */
   function getUsers() {
-    return db().collection("users").orderBy("lastName").orderBy("firstName").get().then(function (snap) {
-      return snap.docs.map(out);
+    // Nessun orderBy composito: su Firestore free una query con due
+    // orderBy richiederebbe un indice composito; ordino qui in memoria.
+    return db().collection("users").get().then(function (snap) {
+      var list = snap.docs.map(out);
+      list.sort(function (a, b) {
+        var la = String(a.lastName || "").toLowerCase();
+        var lb = String(b.lastName || "").toLowerCase();
+        if (la !== lb) return la < lb ? -1 : 1;
+        var fa = String(a.firstName || "").toLowerCase();
+        var fb = String(b.firstName || "").toLowerCase();
+        if (fa !== fb) return fa < fb ? -1 : 1;
+        return 0;
+      });
+      return list;
     });
   }
 
