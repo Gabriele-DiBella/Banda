@@ -173,9 +173,12 @@ window.App = (function () {
 
     if (Auth.hasCompletedOnboarding(user)) {
       if (PushManager.getPermission() === "granted") {
+        /* Notifiche già autorizzate: entra subito (screen-main) e poi
+           carica gli eventi in background. Senza questo passaggio l'app
+           restava bloccata sullo splash. */
+        enterApp();
         Events.ensureLoaded().then(function () {
           renderHomeStats();
-          setActiveView("home");
         });
       } else {
         requireNotifications();
