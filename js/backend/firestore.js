@@ -308,14 +308,28 @@ window.backendFirestore = (function () {
   }
 
   /* Crea l'account Firebase Auth (email+password) di un membro.
-     Usato dall'admin quando aggiunge un membro all'anagrafica. */
+     Usato dall'admin quando aggiunge un membro all'anagrafica.
+     IMPORTANTE: crea l'account su un'istanza Firebase separata e temporanea,
+     perché `createUserWithEmailAndPassword` sull'app principale cambierebbe la
+     sessione (farebbe il logout dell'admin). Su un'app temporanea nello stesso
+     progetto la sessione dell'admin resta intatta. */
   function createAuthUser(email, password) {
     email = String(email || "").trim().toLowerCase();
     if (!email || !password) return Promise.resolve(false);
-    return firebaseAuth().createUserWithEmailAndPassword(email, password).then(function () {
+    var c = cfg();
+    var tempApp = null;
+    try {
+      tempApp = firebase.initializeApp(c, "bandaTemp" + Date.now());
+    } catch (e) {
+      return Promise.resolve(false);
+    }
+    return tempApp.auth().createUserWithEmailAndPassword(email, password).then(function () {
       return true;
     }).catch(function () {
       return false;
+    }).then(function (ok) {
+      try { if (tempApp) tempApp.delete(); } catch (e) {}
+      return ok;
     });
   }
 
